@@ -30,6 +30,17 @@ export const DEFAULT_PILOT_CONFIG = Object.freeze({
   countdownSec: 5,
   toastNotifications: true,
   blockThirdPartyInVertex: true,
+  // Pool 4: Self-funded Gemini API Prepay Wallet (Mode A strict watch, isolated from free credits)
+  prepayEnabled: false,
+  prepayBaselineBalanceUsd: 0,
+  prepayBaselineDate: '',        // YYYY-MM-DD
+  prepayBaselineAt: 0,           // Epoch ms when balance was last calibrated/topped-up
+  prepayLastTopupAmountUsd: 50,
+  prepayExpiryDate: '',          // YYYY-MM-DD (typically last top-up date + 1 year)
+  prepayAutoRechargeEnabled: false,
+  prepayAutoRechargeThresholdUsd: 10,
+  prepayAutoRechargeAmountUsd: 50,
+  prepayLagBufferUsd: 5,         // Safety cushion for 1-6h BigQuery export lag & pre-deduction holds
 });
 
 function cleanStr(v, max = 260) {
@@ -71,6 +82,16 @@ export function normalizePilotConfig(raw = {}) {
     countdownSec: Math.round(clampNum(r.countdownSec, 0, 15, DEFAULT_PILOT_CONFIG.countdownSec)),
     toastNotifications: r.toastNotifications !== false,
     blockThirdPartyInVertex: r.blockThirdPartyInVertex !== false,
+    prepayEnabled: r.prepayEnabled === true,
+    prepayBaselineBalanceUsd: clampNum(r.prepayBaselineBalanceUsd, 0, 100000, DEFAULT_PILOT_CONFIG.prepayBaselineBalanceUsd),
+    prepayBaselineDate: cleanDate(r.prepayBaselineDate),
+    prepayBaselineAt: Number.isFinite(Number(r.prepayBaselineAt)) && Number(r.prepayBaselineAt) > 0 ? Math.floor(Number(r.prepayBaselineAt)) : 0,
+    prepayLastTopupAmountUsd: clampNum(r.prepayLastTopupAmountUsd, 0, 100000, DEFAULT_PILOT_CONFIG.prepayLastTopupAmountUsd),
+    prepayExpiryDate: cleanDate(r.prepayExpiryDate),
+    prepayAutoRechargeEnabled: r.prepayAutoRechargeEnabled === true,
+    prepayAutoRechargeThresholdUsd: clampNum(r.prepayAutoRechargeThresholdUsd, 0, 5000, DEFAULT_PILOT_CONFIG.prepayAutoRechargeThresholdUsd),
+    prepayAutoRechargeAmountUsd: clampNum(r.prepayAutoRechargeAmountUsd, 0, 5000, DEFAULT_PILOT_CONFIG.prepayAutoRechargeAmountUsd),
+    prepayLagBufferUsd: clampNum(r.prepayLagBufferUsd, 0, 500, DEFAULT_PILOT_CONFIG.prepayLagBufferUsd),
   };
 }
 

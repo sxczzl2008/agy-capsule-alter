@@ -142,10 +142,11 @@ export function createByokVaultHtml() {
   @media (max-width: 520px) { .form-grid { grid-template-columns: 1fr; } }
   .field { display: flex; flex-direction: column; gap: 4px; }
   .field label { font-size: 11.5px; color: var(--muted); }
-  input[type="text"], input[type="password"] {
+  input[type="text"], input[type="password"], input[type="number"], input[type="date"] {
     width: 100%; height: 31px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--border);
     background: var(--bg); color: var(--fg); font: inherit; font-size: 12px;
   }
+  .prepay-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 8px; }
   .chk { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); cursor: pointer; }
   .rename-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .rename-row input { flex: 1 1 160px; height: 26px; }
@@ -190,9 +191,14 @@ export function createByokVaultHtml() {
         <div class="stat-s" id="stat-ultra-sub">跨模式实时监测</div>
       </div>
       <div class="stat-box">
-        <div class="stat-k">Vertex 赠金总余量</div>
+        <div class="stat-k">免费赠金总余量（L2）</div>
         <div class="stat-v" id="stat-vertex">--</div>
         <div class="stat-s" id="stat-vertex-sub">月度 $40 + 90 天 $300</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-k">自有预付余额（独立 · Mode A）</div>
+        <div class="stat-v" id="stat-prepay">未启用</div>
+        <div class="stat-s" id="stat-prepay-sub">不计入免费赠金燃尽目标</div>
       </div>
     </div>
 
@@ -235,6 +241,76 @@ export function createByokVaultHtml() {
       <span id="cred-status">系统凭据 <code>antigravity.byok:gemini_api_key</code>：检测中…</span>
       <button type="button" class="btn btn--sm" id="btn-import-sys" hidden>一键导入当前系统密钥到保险箱</button>
     </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2 class="card-title">自有预付余额监管（Mode A · 严格守财 · 防自动扣卡）</h2>
+      <span class="muted" id="prepay-portfolio">全盘可用总弹药：--</span>
+    </div>
+
+    <div class="banner" id="prepay-alert" hidden></div>
+
+    <div class="summary-grid" id="prepay-metrics" hidden>
+      <div class="stat-box">
+        <div class="stat-k">估算剩余自有余额</div>
+        <div class="stat-v" id="pm-bal">--</div>
+        <div class="stat-s" id="pm-bal-sub">--</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-k">防自动充值安全可花</div>
+        <div class="stat-v" id="pm-safe">--</div>
+        <div class="stat-s" id="pm-safe-sub">--</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-k">账单核销与延迟盲区</div>
+        <div class="stat-v" id="pm-spend">--</div>
+        <div class="stat-s" id="pm-spend-sub">--</div>
+      </div>
+    </div>
+
+    <div class="row" style="justify-content:space-between;">
+      <label class="chk"><input id="pp-enabled" type="checkbox" /> 启用自有预付余额独立监管（严格区分于 $40 / $300 免费赠金）</label>
+      <label class="chk"><input id="pp-auto" type="checkbox" /> 结算账号已开启「欠额自动充值」</label>
+    </div>
+
+    <div class="prepay-grid">
+      <div class="field">
+        <label for="pp-balance">当前预付余额 ($ · 对照结算页校准)</label>
+        <input id="pp-balance" type="number" step="0.01" min="0" placeholder="28.49" />
+      </div>
+      <div class="field">
+        <label for="pp-topup-ref">最近充值参考额 ($)</label>
+        <input id="pp-topup-ref" type="number" step="1" min="0" placeholder="50" />
+      </div>
+      <div class="field">
+        <label for="pp-expiry">余额到期日（充值日+1年）</label>
+        <input id="pp-expiry" type="date" />
+      </div>
+      <div class="field">
+        <label for="pp-threshold">自动充值触发门槛 ($)</label>
+        <input id="pp-threshold" type="number" step="1" min="0" placeholder="10" />
+      </div>
+      <div class="field">
+        <label for="pp-recharge-amt">单次自动充值扣款 ($)</label>
+        <input id="pp-recharge-amt" type="number" step="1" min="0" placeholder="50" />
+      </div>
+      <div class="field">
+        <label for="pp-lag-buf">后台延迟安全缓冲 ($ · 防1–6h出账盲区)</label>
+        <input id="pp-lag-buf" type="number" step="0.5" min="0" placeholder="5" />
+      </div>
+    </div>
+
+    <div class="row" style="justify-content:space-between;">
+      <div class="row">
+        <button type="button" class="btn btn--sm btn--primary" id="btn-pp-save">保存并校准当前余额</button>
+      </div>
+      <div class="row">
+        <input id="pp-add-amt" type="number" step="1" min="1" value="50" style="width:82px;height:26px;" aria-label="新增充值金额" />
+        <button type="button" class="btn btn--sm" id="btn-pp-topup">+ 记一笔新充值（顺延1年）</button>
+      </div>
+    </div>
+    <div class="banner" id="prepay-msg" hidden></div>
   </section>
 
   <section class="card">
@@ -295,6 +371,8 @@ export function createByokVaultHtml() {
   }
 
   let latestState = null;
+  let latestConfig = null;
+  let prepayFormLoaded = false;
   let latestVault = { selectedKeyId: '', keys: [] };
   let busy = false;
   let pendingConfirm = null; // { keyId, label }
@@ -325,8 +403,8 @@ export function createByokVaultHtml() {
     return res.json();
   }
 
-  function showVaultMsg(text, tone = '') {
-    const el = $('vault-msg');
+  function showBanner(id, text, tone = '') {
+    const el = $(id);
     if (!el) return;
     if (!text) {
       el.hidden = true;
@@ -337,6 +415,25 @@ export function createByokVaultHtml() {
     el.hidden = false;
     el.textContent = text;
     el.className = 'banner' + (tone ? (' banner--' + tone) : '');
+  }
+
+  function showVaultMsg(text, tone = '') {
+    showBanner('vault-msg', text, tone);
+  }
+
+  function fillPrepayForm(cfg, force = false) {
+    if (!cfg || (prepayFormLoaded && !force)) return;
+    prepayFormLoaded = true;
+    const setVal = (id, v) => { const el = $(id); if (el && (force || document.activeElement !== el)) el.value = v ?? ''; };
+    const setChk = (id, v) => { const el = $(id); if (el) el.checked = Boolean(v); };
+    setChk('pp-enabled', cfg.prepayEnabled);
+    setChk('pp-auto', cfg.prepayAutoRechargeEnabled);
+    setVal('pp-balance', cfg.prepayBaselineBalanceUsd);
+    setVal('pp-topup-ref', cfg.prepayLastTopupAmountUsd);
+    setVal('pp-expiry', cfg.prepayExpiryDate);
+    setVal('pp-threshold', cfg.prepayAutoRechargeThresholdUsd);
+    setVal('pp-recharge-amt', cfg.prepayAutoRechargeAmountUsd);
+    setVal('pp-lag-buf', cfg.prepayLagBufferUsd);
   }
 
   function modeTitle(mode) {
@@ -360,6 +457,10 @@ export function createByokVaultHtml() {
   function renderAll(payload) {
     if (!payload) return;
     if (payload.state) latestState = payload.state;
+    if (payload.config) {
+      latestConfig = payload.config;
+      fillPrepayForm(payload.config, false);
+    }
     if (payload.vault) latestVault = payload.vault;
     const st = latestState || {};
     const byok = st.byok || {};
@@ -388,10 +489,55 @@ export function createByokVaultHtml() {
       : '点右上角「刷新状态」拉取';
 
     const c = st.credits || {};
+    const p = st.prepay || {};
     $('stat-vertex').textContent = st.configured ? fmtUsd(c.totalRemainingUsd) : '未配置';
     $('stat-vertex-sub').textContent = st.configured
       ? ('本月 ' + fmtUsd(c.monthlyRemainingUsd) + ' + 90天 ' + fmtUsd(c.trialRemainingUsd))
       : '可在「赠金领航」设置 GCP 服务账号';
+
+    $('stat-prepay').textContent = p.enabled
+      ? (((p.realtimeSpillUsd || 0) > 0 ? '≈' : '') + fmtUsd(p.estimatedBalanceUsd))
+      : '未启用';
+    $('stat-prepay-sub').textContent = p.enabled
+      ? (p.autoRechargeEnabled
+        ? ('防自动充安全余量 ' + fmtUsd(p.safeSpendableUsd) + '（门槛 ' + fmtUsd(p.autoRechargeThresholdUsd) + '+缓冲 ' + fmtUsd(p.lagBufferUsd) + '）')
+        : ('缓冲垫 ' + fmtUsd(p.lagBufferUsd) + (typeof p.daysToExpiry === 'number' ? (' · 剩 ' + p.daysToExpiry + ' 天') : '')))
+      : '不计入免费赠金燃尽目标';
+
+    $('prepay-portfolio').textContent = p.enabled
+      ? ('全盘总弹药：' + fmtUsd(p.totalPortfolioUsd) + '（免费赠金 ' + fmtUsd(c.totalRemainingUsd) + ' + 自有预付 ' + fmtUsd(p.estimatedBalanceUsd) + '）')
+      : ('免费赠金合计：' + fmtUsd(c.totalRemainingUsd));
+
+    const pmWrap = $('prepay-metrics');
+    if (pmWrap) {
+      pmWrap.hidden = !p.enabled;
+      if (p.enabled) {
+        $('pm-bal').textContent = ((p.realtimeSpillUsd || 0) > 0 ? '≈' : '') + fmtUsd(p.estimatedBalanceUsd);
+        $('pm-bal-sub').textContent = '基线 ' + fmtUsd(p.baselineBalanceUsd) + (p.baselineDate ? (' (' + p.baselineDate + ')') : '')
+          + (typeof p.daysToExpiry === 'number' ? (' · 距到期剩 ' + p.daysToExpiry + ' 天') : '');
+        $('pm-safe').textContent = fmtUsd(p.safeSpendableUsd);
+        $('pm-safe-sub').textContent = p.autoRechargeEnabled
+          ? ('自动充门槛 ' + fmtUsd(p.autoRechargeThresholdUsd) + ' + 延迟缓冲 ' + fmtUsd(p.lagBufferUsd) + '（触发将扣 ' + fmtUsd(p.autoRechargeAmountUsd) + '）')
+          : ('未开自动充值 · 预留延迟缓冲 ' + fmtUsd(p.lagBufferUsd));
+        $('pm-spend').textContent = 'BQ ' + fmtUsd(p.bqCashSpentUsd) + ' · 实时估 ' + fmtUsd(p.realtimeRawUsd);
+        const lagStr = p.dataLagHours !== null && p.dataLagHours !== undefined
+          ? ('BQ 最新入账距今约 ' + p.dataLagHours + 'h')
+          : 'BQ 尚无该时段账单行（依赖实时估算与缓冲）';
+        $('pm-spend-sub').textContent = lagStr + ((p.realtimeSpillUsd || 0) > 0 ? (' · 预计溢出月度池 ' + fmtUsd(p.realtimeSpillUsd)) : '');
+      }
+    }
+
+    if (p.autoRechargeCritical) {
+      showBanner('prepay-alert', '【紧急】估算自有预付余额 ' + fmtUsd(p.estimatedBalanceUsd) + ' 已触及自动充值门槛 ' + fmtUsd(p.autoRechargeThresholdUsd) + '，可能随时触发自动扣卡 ' + fmtUsd(p.autoRechargeAmountUsd) + '！建议立即切回 Ultra 或 Vertex。', 'err');
+    } else if (p.autoRechargeRisk) {
+      showBanner('prepay-alert', '【防自动充值预警】计入 ' + fmtUsd(p.lagBufferUsd) + ' 后台账单延迟缓冲后，安全可花仅剩 ' + fmtUsd(p.safeSpendableUsd) + '，继续消耗可能触发自动扣卡 ' + fmtUsd(p.autoRechargeAmountUsd) + '。', 'warn');
+    } else if (p.touchedWhileCreditsRemain) {
+      showBanner('prepay-alert', '【Mode A 守财提醒】免费赠金尚余 ' + fmtUsd(c.totalRemainingUsd) + '，但检测到已动用自有预付余额（BQ ' + fmtUsd(p.bqCashSpentUsd) + ' / 实时溢出 ' + fmtUsd(p.realtimeSpillUsd) + '），建议优先用完免费赠金。', 'warn');
+    } else if (p.dataStaleWarning) {
+      showBanner('prepay-alert', '后台账单数据延迟中（' + (p.dataLagHours ? ('约 ' + p.dataLagHours + ' 小时') : '尚未同步') + '），当前已叠加本机实时 Token 估算与 ' + fmtUsd(p.lagBufferUsd) + ' 缓冲保守核算。', 'warn');
+    } else {
+      showBanner('prepay-alert', '');
+    }
 
     const switching = sw.status === 'switching';
     const hasKey = (latestVault.keys || []).length > 0;
@@ -793,6 +939,45 @@ export function createByokVaultHtml() {
       if (res?.state) renderAll({ state: res.state });
     } catch {}
   });
+  $('btn-pp-save').addEventListener('click', async () => {
+    showBanner('prepay-msg', '正在保存自有预付余额配置并更新校准时间戳…');
+    try {
+      const patch = {
+        prepayEnabled: Boolean($('pp-enabled')?.checked),
+        prepayAutoRechargeEnabled: Boolean($('pp-auto')?.checked),
+        prepayBaselineBalanceUsd: Number($('pp-balance')?.value || 0),
+        prepayLastTopupAmountUsd: Number($('pp-topup-ref')?.value || 0),
+        prepayExpiryDate: $('pp-expiry')?.value || '',
+        prepayAutoRechargeThresholdUsd: Number($('pp-threshold')?.value || 0),
+        prepayAutoRechargeAmountUsd: Number($('pp-recharge-amt')?.value || 0),
+        prepayLagBufferUsd: Number($('pp-lag-buf')?.value || 0),
+        calibrateNow: true,
+      };
+      const data = await postApi('/api/quota-pilot/prepay/config', patch, 10000);
+      if (data?.config) fillPrepayForm(data.config, true);
+      renderAll(data);
+      showBanner('prepay-msg', data?.ok ? '✓ 已保存并校准当前预付余额（仅存本机，不入 Git）。' : (data?.error || '保存失败'), data?.ok ? 'ok' : 'err');
+    } catch (err) {
+      showBanner('prepay-msg', '保存失败: ' + (err?.message || err), 'err');
+    }
+  });
+  $('btn-pp-topup').addEventListener('click', async () => {
+    const amt = Number($('pp-add-amt')?.value || 0);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      showBanner('prepay-msg', '请输入大于 0 的充值金额。', 'err');
+      return;
+    }
+    showBanner('prepay-msg', '正在记入新充值并顺延 1 年有效期…');
+    try {
+      const data = await postApi('/api/quota-pilot/prepay/topup', { amountUsd: amt, extendExpiryOneYear: true }, 10000);
+      if (data?.config) fillPrepayForm(data.config, true);
+      renderAll(data);
+      showBanner('prepay-msg', data?.ok ? ('✓ 已记入充值 +' + fmtUsd(data.addedUsd) + '，最新校准余额 ' + fmtUsd(data.newBalanceUsd) + '。') : (data?.error || '记账失败'), data?.ok ? 'ok' : 'err');
+    } catch (err) {
+      showBanner('prepay-msg', '记账失败: ' + (err?.message || err), 'err');
+    }
+  });
+
   $('btn-import-sys').addEventListener('click', () => void doImportSystemKey());
   $('btn-add-only').addEventListener('click', () => void doAddKey(false));
   $('btn-add-test').addEventListener('click', () => void doAddKey(true));

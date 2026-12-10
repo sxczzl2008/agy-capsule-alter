@@ -38,6 +38,7 @@ export const QUOTA_PILOT_CSS = `
   .dk-pilot-bar { height: 5px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, currentColor 12%, transparent); margin: 4px 0; }
   .dk-pilot-bar > i { display: block; height: 100%; border-radius: 999px; background: #14b8a6; transition: width .2s ease; }
   .dk-pilot-bar[data-pool="monthly"] > i { background: #388bfd; }
+  .dk-pilot-bar[data-pool="prepay"] > i { background: #f59e0b; }
   .dk-pilot-bar[data-alert="true"] > i { background: #ef4444; }
   .dk-pilot-alert { margin-top: 6px; padding: 5px 7px; border-radius: 6px; font-size: 11px; line-height: 1.35; background: color-mix(in srgb, #ef4444 14%, transparent); color: #fca5a5; border: 1px solid color-mix(in srgb, #ef4444 35%, transparent); }
   .dk-pilot-alert[data-level="warn"] { background: color-mix(in srgb, #eab308 14%, transparent); color: #fde047; border-color: color-mix(in srgb, #eab308 35%, transparent); }
@@ -90,6 +91,11 @@ export const QUOTA_PILOT_HTML = `
               <div class="dk-pilot-row"><span>90天赠金池 ($300)</span><b data-pilot="trialText">--</b></div>
               <div class="dk-pilot-bar" data-pool="trial" data-pilot="trialBar"><i style="width:0%"></i></div>
               <div class="dk-pilot-muted" data-pilot="trialMeta"></div>
+            </div>
+            <div class="dk-pilot-sec" data-pilot="prepaySec" hidden>
+              <div class="dk-pilot-row"><span>自有预付余额 (独立)</span><b data-pilot="prepayText">--</b></div>
+              <div class="dk-pilot-bar" data-pool="prepay" data-pilot="prepayBar"><i style="width:0%"></i></div>
+              <div class="dk-pilot-muted" data-pilot="prepayMeta"></div>
             </div>
             <div class="dk-pilot-sec">
               <div class="dk-pilot-row"><span class="dk-pilot-muted" data-pilot="bqText">BigQuery 未配置</span><span class="dk-pilot-muted" data-pilot="guardText">防呆拦截: 开</span></div>
@@ -207,6 +213,7 @@ export function renderQuotaPilotUi(root, state, isChild) {
 
   const mode = state.activeMode === 'vertex' ? 'vertex' : state.activeMode === 'byok' ? 'byok' : 'ultra';
   const credits = state.credits || {};
+  const prepay = state.prepay || {};
   const ultra = state.ultra || {};
   const byok = state.byok || {};
   const sw = state.switchState || {};
@@ -215,8 +222,9 @@ export function renderQuotaPilotUi(root, state, isChild) {
   const minPct = typeof ultra.minGeminiPct === 'number' ? ultra.minGeminiPct : null;
 
   let tone = 'normal';
-  if (credits.cashAlert) tone = 'danger';
+  if (credits.cashAlert || prepay.autoRechargeCritical) tone = 'danger';
   else if (mode === 'ultra' && minPct !== null && minPct <= 0) tone = 'danger';
+  else if (prepay.autoRechargeRisk || prepay.touchedWhileCreditsRemain || prepay.lowBalanceWarning) tone = 'warn';
   else if (mode === 'ultra' && minPct !== null && minPct <= (cfg.warnThresholdPct || 20)) tone = 'warn';
   else if (mode !== 'byok' && (credits.belowSafetyFloor || credits.monthlyLagWarning)) tone = 'warn';
 
@@ -233,7 +241,7 @@ export function renderQuotaPilotUi(root, state, isChild) {
           ? 'API'
           : (minPct !== null && minPct <= (cfg.warnThresholdPct || 20) ? `Ultra ${minPct}%` : 'Ultra');
   const pillDetail = mode === 'byok'
-    ? String(byok.activeKeyLabel || byok.activeKeyMask || 'BYOK').slice(0, 12)
+    ? (prepay.enabled ? fmtUsd(prepay.estimatedBalanceUsd) : String(byok.activeKeyLabel || byok.activeKeyMask || 'BYOK').slice(0, 12))
     : state.configured
       ? (mode === 'vertex'
         ? `${fmtUsd(credits.monthlyRemainingUsd)}+${fmtUsd(credits.trialRemainingUsd)}`
@@ -284,6 +292,30 @@ export function renderQuotaPilotUi(root, state, isChild) {
   if (!tMetaParts.length) tMetaParts.push('可在侧边栏填入到期日计算日均目标');
   setTxt(get('trialMeta'), tMetaParts.join(' · '));
 
+  const prepaySec = get('prepaySec');
+  if (prepaySec) {
+    prepaySec.hidden = !prepay.enabled;
+    if (prepay.enabled) {
+      const pEst = Number(prepay.estimatedBalanceUsd) || 0;
+      const pDenom = Math.max(1, Number(prepay.lastTopupAmountUsd) || Number(prepay.baselineBalanceUsd) || 50);
+      const pPct = Math.max(0, Math.min(100, Math.round((pEst / pDenom) * 100)));
+      const approx = (Number(prepay.realtimeSpillUsd) || 0) > 0 ? '≈' : '';
+      setTxt(get('prepayText'), `${approx}${fmtUsd(pEst)}`);
+      const pBar = get('prepayBar');
+      if (pBar?.firstElementChild) pBar.firstElementChild.style.width = `${pPct}%`;
+      if (pBar) pBar.dataset.alert = String(Boolean(prepay.autoRechargeRisk || prepay.autoRechargeCritical || prepay.lowBalanceWarning));
+      const pMeta = [];
+      if (prepay.autoRechargeEnabled) {
+        pMeta.push(`安全可花 ${fmtUsd(prepay.safeSpendableUsd)}（门槛 ${fmtUsd(prepay.autoRechargeThresholdUsd)}+缓冲 ${fmtUsd(prepay.lagBufferUsd)}）`);
+      } else {
+        pMeta.push(`缓冲垫 ${fmtUsd(prepay.lagBufferUsd)}`);
+      }
+      if (typeof prepay.daysToExpiry === 'number') pMeta.push(`剩 ${prepay.daysToExpiry} 天`);
+      if ((Number(prepay.realtimeRawUsd) || 0) > 0) pMeta.push(`实时估 ${fmtUsd(prepay.realtimeRawUsd)}`);
+      setTxt(get('prepayMeta'), pMeta.join(' · '));
+    }
+  }
+
   const bqMap = {
     ok: `BigQuery 已对账 (${bq.table ? '账单表在线' : 'OK'})`,
     awaiting_table: 'BigQuery 已连通 · 等待首份账单入表',
@@ -303,7 +335,18 @@ export function renderQuotaPilotUi(root, state, isChild) {
     let alertMsg = '';
     let level = 'danger';
     if (credits.cashAlert) {
-      alertMsg = `现金计费红警：BigQuery 检测到净现金支出 ${fmtUsd(credits.netCashCostUsd)}，请勿继续扣卡！`;
+      alertMsg = `Vertex 现金计费红警：检测到非赠金净支出 ${fmtUsd(credits.vertexNetCashCostUsd)}，请勿继续扣卡！`;
+    } else if (prepay.autoRechargeCritical) {
+      alertMsg = `紧急：自有预付余额估算 ${fmtUsd(prepay.estimatedBalanceUsd)} 已触及自动充值门槛 ${fmtUsd(prepay.autoRechargeThresholdUsd)}，可能随时触发扣卡 ${fmtUsd(prepay.autoRechargeAmountUsd)}！`;
+    } else if (prepay.autoRechargeRisk) {
+      level = 'warn';
+      alertMsg = `防自动充值预警：计入 ${fmtUsd(prepay.lagBufferUsd)} 延迟缓冲后安全可花 ${fmtUsd(prepay.safeSpendableUsd)}，逼近自动充值门槛 ${fmtUsd(prepay.autoRechargeThresholdUsd)}（将扣卡 ${fmtUsd(prepay.autoRechargeAmountUsd)}）。`;
+    } else if (prepay.touchedWhileCreditsRemain) {
+      level = 'warn';
+      alertMsg = `Mode A 守财提醒：免费赠金尚余 ${fmtUsd(credits.totalRemainingUsd)}，但检测到已动用自有预付余额，建议优先用完赠金。`;
+    } else if (prepay.dataStaleWarning) {
+      level = 'warn';
+      alertMsg = `后台账单数据延迟中${prepay.dataLagHours ? `（约 ${prepay.dataLagHours}h）` : ''}，已按本机实时估算与 ${fmtUsd(prepay.lagBufferUsd)} 缓冲保守核算。`;
     } else if (!state.configured) {
       level = 'warn';
       alertMsg = '尚未配置 GCP 项目与服务账号 JSON，请打开右侧 agy-capsule 侧边栏填写。';

@@ -141,7 +141,14 @@ export function computeCreditSummary(config, bqObs = null, nowTs = Date.now()) {
 
   const netCashCostUsd = round2(Number(bqObs?.netCashCostUsd || 0));
   const grossCostUsd = round2(Number(bqObs?.grossCostUsd || 0));
-  const cashAlert = netCashCostUsd > 0.01;
+  const hasServiceSplit = bqObs && typeof bqObs.vertexNetCashCostUsd === 'number';
+  const vertexNetCashCostUsd = hasServiceSplit ? round2(Math.max(0, Number(bqObs.vertexNetCashCostUsd || 0))) : null;
+  const geminiApiNetCashCostUsd = hasServiceSplit ? round2(Math.max(0, Number(bqObs.geminiApiNetCashCostUsd || 0))) : 0;
+  // When Pool 4 prepay wallet is active and BigQuery reports per-service net cash, only Vertex AI cash spend triggers the Vertex credit-card lockout.
+  const vertexCashAlert = hasServiceSplit
+    ? vertexNetCashCostUsd > 0.01
+    : (!config.prepayEnabled && netCashCostUsd > 0.01);
+  const cashAlert = vertexCashAlert;
   const belowSafetyFloor = totalRemainingUsd <= Number(config.safetyFloorUsd || 0);
   const monthlyLagWarning = monthDaysLeft <= 6 && config.monthlyPoolLimitUsd > 0
     && (monthlyRemainingUsd / config.monthlyPoolLimitUsd) > 0.3;
@@ -163,10 +170,145 @@ export function computeCreditSummary(config, bqObs = null, nowTs = Date.now()) {
     totalRemainingUsd,
     grossCostUsd,
     netCashCostUsd,
+    vertexNetCashCostUsd: vertexNetCashCostUsd ?? (config.prepayEnabled ? 0 : netCashCostUsd),
+    geminiApiNetCashCostUsd,
     cashAlert,
+    vertexCashAlert,
     belowSafetyFloor,
     monthlyLagWarning,
     safetyFloorUsd: config.safetyFloorUsd,
+  };
+}
+
+// Conservative Gemini Developer API pricing (USD per 1M tokens) used ONLY to fill the 1-6h BigQuery lag window.
+// Unknown models default to Pro-tier rates so we err on the safe side against triggering auto-recharge.
+export function estimateGeminiApiCostUsd({
+  model = '',
+  uncached = 0,
+  cacheRead = 0,
+  cacheWrite = 0,
+  output = 0,
+  contextTokens = 0,
+} = {}) {
+  const m = String(model || '').toLowerCase();
+  const u = Math.max(0, Number(uncached) || 0);
+  const cr = Math.max(0, Number(cacheRead) || 0);
+  const cw = Math.max(0, Number(cacheWrite) || 0);
+  const out = Math.max(0, Number(output) || 0);
+  if (u + cr + cw + out <= 0) return 0;
+
+  let rates;
+  if (m.includes('lite')) {
+    rates = { input: 0.15, cacheRead: 0.015, cacheWrite: 0.15, output: 0.6 };
+  } else if (m.includes('flash') || m.includes('hydrogen') || m.includes('argon')) {
+    rates = { input: 0.5, cacheRead: 0.05, cacheWrite: 0.5, output: 3.0 };
+  } else if ((Number(contextTokens) || 0) > 200_000) {
+    rates = { input: 4.0, cacheRead: 0.4, cacheWrite: 4.0, output: 18.0 };
+  } else {
+    rates = { input: 2.0, cacheRead: 0.2, cacheWrite: 2.0, output: 12.0 };
+  }
+  const usd = (u * rates.input + cr * rates.cacheRead + cw * rates.cacheWrite + out * rates.output) / 1_000_000;
+  return Math.round(usd * 10000) / 10000;
+}
+
+export function computePrepaySummary(config, credits, bqObs = null, realtimeLedger = [], { activeMode = 'ultra', nowTs = Date.now() } = {}) {
+  const enabled = config.prepayEnabled === true;
+  const baselineBalanceUsd = round2(Math.max(0, Number(config.prepayBaselineBalanceUsd || 0)));
+  const lastTopupAmountUsd = round2(Math.max(0, Number(config.prepayLastTopupAmountUsd || 0)));
+  const thresholdUsd = round2(Math.max(0, Number(config.prepayAutoRechargeThresholdUsd || 0)));
+  const rechargeAmountUsd = round2(Math.max(0, Number(config.prepayAutoRechargeAmountUsd || 0)));
+  const lagBufferUsd = round2(Math.max(0, Number(config.prepayLagBufferUsd || 0)));
+  const autoRechargeEnabled = config.prepayAutoRechargeEnabled === true;
+
+  // BigQuery authoritative non-Vertex cash spend since prepay calibration.
+  let bqCashSpentUsd = 0;
+  if (bqObs && bqObs.status === 'ok') {
+    if (typeof bqObs.prepayCashSinceBaselineUsd === 'number') {
+      bqCashSpentUsd = round2(Math.max(0, bqObs.prepayCashSinceBaselineUsd));
+    } else if (typeof bqObs.geminiApiNetCashCostUsd === 'number') {
+      bqCashSpentUsd = round2(Math.max(0, bqObs.geminiApiNetCashCostUsd));
+    }
+  }
+
+  // Only sum local BYOK realtime estimates strictly AFTER both calibration time and latest BigQuery usage_end_time.
+  const bqLatestMs = bqObs?.latestUsageEnd ? Date.parse(String(bqObs.latestUsageEnd)) : 0;
+  const validBqLatestMs = Number.isFinite(bqLatestMs) && bqLatestMs > 0 ? bqLatestMs : 0;
+  const cutoffMs = Math.max(Number(config.prepayBaselineAt || 0), validBqLatestMs);
+
+  let realtimeRawUsd = 0;
+  let realtimeEntryCount = 0;
+  for (const entry of Array.isArray(realtimeLedger) ? realtimeLedger : []) {
+    const ts = Number(entry?.ts || 0);
+    const usd = Number(entry?.usd || 0);
+    if (ts > cutoffMs && usd > 0) {
+      realtimeRawUsd += usd;
+      realtimeEntryCount += 1;
+    }
+  }
+  realtimeRawUsd = round2(realtimeRawUsd);
+
+  // Gemini API consumes remaining monthly $40 credit before deducting from the prepay wallet.
+  const monthlyRoomUsd = Math.max(0, Number(credits?.monthlyRemainingUsd || 0));
+  const realtimeSpillUsd = round2(Math.max(0, realtimeRawUsd - monthlyRoomUsd));
+
+  const estimatedBalanceUsd = round2(Math.max(0, baselineBalanceUsd - bqCashSpentUsd - realtimeSpillUsd));
+  const autoRechargeGuardLineUsd = round2(autoRechargeEnabled ? (thresholdUsd + lagBufferUsd) : lagBufferUsd);
+  const safeSpendableUsd = round2(Math.max(0, estimatedBalanceUsd - autoRechargeGuardLineUsd));
+
+  // Expiry countdown (typically top-up date + 1 year)
+  let daysToExpiry = null;
+  const expMs = parseDateUtcMs(config.prepayExpiryDate);
+  if (expMs) {
+    const todayMs = parseDateUtcMs(formatLocalYmd(nowTs));
+    daysToExpiry = Math.max(0, Math.ceil((expMs - todayMs) / 86_400_000));
+  }
+
+  // BigQuery data freshness / backend delay visibility
+  let dataLagHours = null;
+  if (validBqLatestMs > 0) {
+    dataLagHours = Math.max(0, Math.round(((nowTs - validBqLatestMs) / 3_600_000) * 10) / 10);
+  }
+  const bqQueriedAgeH = bqObs?.queriedAt ? Math.max(0, (nowTs - Number(bqObs.queriedAt)) / 3_600_000) : null;
+  const dataStaleWarning = enabled && (
+    bqObs?.status === 'error'
+    || (activeMode === 'byok' && ((dataLagHours !== null && dataLagHours >= 4) || (bqQueriedAgeH !== null && bqQueriedAgeH >= 4)))
+  );
+
+  // Mode A strict watch: warn immediately if prepay wallet was touched while free credits remain,
+  // and raise high-priority warnings before hitting the auto-recharge trigger threshold (including lag buffer!).
+  const freeCreditsLeft = Number(credits?.totalRemainingUsd || 0) > Number(credits?.safetyFloorUsd || 0);
+  const touchedWhileCreditsRemain = enabled && freeCreditsLeft && (bqCashSpentUsd > 0.01 || realtimeSpillUsd > 0.01);
+  const autoRechargeCritical = enabled && autoRechargeEnabled && estimatedBalanceUsd <= thresholdUsd;
+  const autoRechargeRisk = enabled && autoRechargeEnabled && estimatedBalanceUsd <= autoRechargeGuardLineUsd;
+  const lowBalanceWarning = enabled && !autoRechargeEnabled && estimatedBalanceUsd <= lagBufferUsd;
+  const totalPortfolioUsd = round2(Number(credits?.totalRemainingUsd || 0) + (enabled ? estimatedBalanceUsd : 0));
+
+  return {
+    enabled,
+    baselineBalanceUsd,
+    baselineDate: config.prepayBaselineDate || '',
+    baselineAt: Number(config.prepayBaselineAt || 0),
+    lastTopupAmountUsd,
+    expiryDate: config.prepayExpiryDate || '',
+    daysToExpiry,
+    bqCashSpentUsd,
+    realtimeRawUsd,
+    realtimeSpillUsd,
+    realtimeEntryCount,
+    estimatedBalanceUsd,
+    autoRechargeEnabled,
+    autoRechargeThresholdUsd: thresholdUsd,
+    autoRechargeAmountUsd: rechargeAmountUsd,
+    lagBufferUsd,
+    autoRechargeGuardLineUsd,
+    safeSpendableUsd,
+    touchedWhileCreditsRemain,
+    autoRechargeRisk,
+    autoRechargeCritical,
+    lowBalanceWarning,
+    dataLagHours,
+    dataStaleWarning,
+    totalPortfolioUsd,
   };
 }
 
@@ -226,12 +368,29 @@ export async function queryBigQueryBilling(config, { getAccessToken, fetchImpl =
     : '2020-01-01';
   const currentMonth = formatLocalYmd().slice(0, 7).replace('-', '');
 
+  const prepayBaselineAt = Number(config.prepayBaselineAt || 0);
+  const prepayDateFallback = /^\d{4}-\d{2}-\d{2}$/.test(config.prepayBaselineDate || '')
+    ? config.prepayBaselineDate
+    : baselineDate;
+  const prepaySinceCond = prepayBaselineAt > 0
+    ? `usage_start_time >= TIMESTAMP_MILLIS(${Math.floor(prepayBaselineAt)})`
+    : `DATE(usage_start_time) >= DATE('${prepayDateFallback}')`;
+
   const summarySql = `
     SELECT
       ROUND(IFNULL(SUM(cost), 0), 6) AS gross_cost,
       ROUND(IFNULL(SUM((SELECT IFNULL(SUM(c.amount), 0) FROM UNNEST(credits) c)), 0), 6) AS total_credits,
       MAX(CAST(usage_end_time AS STRING)) AS latest_usage_end,
-      COUNT(*) AS row_count
+      COUNT(*) AS row_count,
+      ROUND(IFNULL(SUM(CASE
+        WHEN LOWER(IFNULL(service.description, '')) LIKE '%vertex%' THEN cost + (SELECT IFNULL(SUM(c.amount), 0) FROM UNNEST(credits) c)
+        ELSE 0 END), 0), 6) AS vertex_net_cash,
+      ROUND(IFNULL(SUM(CASE
+        WHEN LOWER(IFNULL(service.description, '')) LIKE '%gemini%' OR LOWER(IFNULL(service.description, '')) LIKE '%generative language%' THEN cost + (SELECT IFNULL(SUM(c.amount), 0) FROM UNNEST(credits) c)
+        ELSE 0 END), 0), 6) AS gemini_api_net_cash,
+      ROUND(IFNULL(SUM(CASE
+        WHEN ${prepaySinceCond} AND NOT (LOWER(IFNULL(service.description, '')) LIKE '%vertex%') THEN cost + (SELECT IFNULL(SUM(c.amount), 0) FROM UNNEST(credits) c)
+        ELSE 0 END), 0), 6) AS prepay_cash_since_baseline
     FROM \`${pId}.${dId}.${tId}\`
     WHERE DATE(usage_start_time) >= DATE('${baselineDate}')
   `;
@@ -267,6 +426,10 @@ export async function queryBigQueryBilling(config, { getAccessToken, fetchImpl =
   const totalCreditsUsd = Number(sRow[1]?.v || 0); // Credits are negative in GCP billing export
   const latestUsageEnd = sRow[2]?.v || null;
   const rowCount = Number(sRow[3]?.v || 0);
+  const hasSplitCols = sRow.length >= 7;
+  const vertexNetCashCostUsd = hasSplitCols ? Number(sRow[4]?.v || 0) : null;
+  const geminiApiNetCashCostUsd = hasSplitCols ? Number(sRow[5]?.v || 0) : null;
+  const prepayCashSinceBaselineUsd = hasSplitCols ? Number(sRow[6]?.v || 0) : null;
 
   let monthlyCreditUsedUsd = 0;
   let trialCreditUsedUsd = 0;
@@ -298,6 +461,11 @@ export async function queryBigQueryBilling(config, { getAccessToken, fetchImpl =
     grossCostUsd: round2(grossCostUsd),
     totalCreditsUsd: round2(totalCreditsUsd),
     netCashCostUsd: round2(grossCostUsd + totalCreditsUsd),
+    ...(hasSplitCols ? {
+      vertexNetCashCostUsd: round2(vertexNetCashCostUsd),
+      geminiApiNetCashCostUsd: round2(geminiApiNetCashCostUsd),
+      prepayCashSinceBaselineUsd: round2(prepayCashSinceBaselineUsd),
+    } : {}),
     monthlyCreditUsedUsd: round2(monthlyCreditUsedUsd),
     trialCreditUsedUsd: round2(trialCreditUsedUsd),
     otherCreditUsedUsd: round2(otherCreditUsedUsd),

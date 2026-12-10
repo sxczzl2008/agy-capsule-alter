@@ -4,7 +4,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPilotConfigStore, normalizePilotConfig } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_config.mjs';
-import { classifyCreditPool, computeCreditSummary, queryBigQueryBilling } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_bq.mjs';
+import {
+  classifyCreditPool,
+  computeCreditSummary,
+  computePrepaySummary,
+  estimateGeminiApiCostUsd,
+  queryBigQueryBilling,
+} from '../agy-capsule/sidecars/agy_capsule/quota_pilot_bq.mjs';
 import { createQuotaPilotBackend, detectActiveMode, parseAgyUsageJson } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_backend.mjs';
 import {
   ANTIGRAVITY_BYOK_TARGET,
@@ -405,6 +411,141 @@ test('3-way backend detects BYOK at boot, switches without passing plaintext key
       { env: {}, config: { autoSwitchOnZero: true }, state: byokHookState, memo: {} },
     );
     assert.equal(stp.sideEffects.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Pool 4 prepay wallet stays isolated from free credits, accounts for auto-recharge + lag buffer, and avoids false Vertex cash lockout', () => {
+  const cfg = normalizePilotConfig({
+    monthlyPoolLimitUsd: 40,
+    monthlyBaselineRemainingUsd: 18.64,
+    monthlyBaselineDate: '2026-12-10',
+    trialPoolLimitUsd: 300,
+    trialBaselineRemainingUsd: 300,
+    trialExpiryDate: '2027-02-10',
+    safetyFloorUsd: 5,
+    prepayEnabled: true,
+    prepayBaselineBalanceUsd: 28.49,
+    prepayBaselineDate: '2026-12-10',
+    prepayBaselineAt: Date.UTC(2026, 11, 10, 8, 0, 0),
+    prepayLastTopupAmountUsd: 50,
+    prepayExpiryDate: '2027-11-16',
+    prepayAutoRechargeEnabled: true,
+    prepayAutoRechargeThresholdUsd: 10,
+    prepayAutoRechargeAmountUsd: 50,
+    prepayLagBufferUsd: 5,
+  });
+
+  const nowTs = Date.UTC(2026, 11, 10, 14, 0, 0); // 6h later
+  // Case 1: Gemini API incurred $4 net cash spend (no Vertex cash spend) -> Vertex cashAlert stays FALSE, Mode A prepay watch fires!
+  const bqGeminiOnly = {
+    status: 'ok',
+    grossCostUsd: 24,
+    netCashCostUsd: 4,
+    vertexNetCashCostUsd: 0,
+    geminiApiNetCashCostUsd: 4,
+    prepayCashSinceBaselineUsd: 4,
+    monthlyCreditUsedUsd: 18.64,
+    trialCreditUsedUsd: 0,
+    latestUsageEnd: '2026-12-10T09:00:00Z', // 5h lag
+    queriedAt: nowTs - 60_000,
+  };
+  const credits = computeCreditSummary(cfg, bqGeminiOnly, nowTs);
+  assert.equal(credits.vertexCashAlert, false);
+  assert.equal(credits.cashAlert, false);
+  assert.equal(credits.monthlyRemainingUsd, 0);
+  assert.equal(credits.totalRemainingUsd, 300);
+
+  // Realtime ledger: 1 stale entry before latestUsageEnd (ignored), 1 fresh entry ($10.00) after latestUsageEnd
+  const ledger = [
+    { ts: Date.UTC(2026, 11, 10, 8, 30, 0), usd: 9.99 },
+    { ts: Date.UTC(2026, 11, 10, 12, 0, 0), usd: 10.0 },
+  ];
+  const prepay = computePrepaySummary(cfg, credits, bqGeminiOnly, ledger, { activeMode: 'byok', nowTs });
+  // Balance = 28.49 - 4.00 (BQ) - 10.00 (fresh realtime) = 14.49 <= 15 (threshold 10 + lag buffer 5)!
+  assert.equal(prepay.bqCashSpentUsd, 4);
+  assert.equal(prepay.realtimeRawUsd, 10);
+  assert.equal(prepay.estimatedBalanceUsd, 14.49);
+  assert.equal(prepay.safeSpendableUsd, 0);
+  assert.equal(prepay.autoRechargeRisk, true);
+  assert.equal(prepay.autoRechargeCritical, false);
+  assert.equal(prepay.touchedWhileCreditsRemain, true);
+  assert.equal(prepay.dataStaleWarning, true);
+  assert.equal(prepay.totalPortfolioUsd, 314.49);
+
+  // Case 2: Vertex AI itself incurs non-credit cash spend -> vertexCashAlert MUST trigger!
+  const creditsVertexCash = computeCreditSummary(cfg, { ...bqGeminiOnly, vertexNetCashCostUsd: 1.25 }, nowTs);
+  assert.equal(creditsVertexCash.vertexCashAlert, true);
+  assert.equal(creditsVertexCash.cashAlert, true);
+
+  // Pricing estimator sanity
+  assert.equal(estimateGeminiApiCostUsd({ model: 'gemini-4-neon', uncached: 500_000, cacheRead: 1_000_000, output: 100_000 }), 2.4);
+  assert.equal(estimateGeminiApiCostUsd({ model: 'gemini-4-hydrogen', uncached: 1_000_000, output: 1_000_000 }), 3.5);
+});
+
+test('backend observes BYOK conversation token deltas without double-counting history and supports top-up recording', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'qp-prepay-be-'));
+  let clock = Date.UTC(2026, 11, 10, 10, 0, 0);
+  const protectFn = (s) => `mock-enc:${Buffer.from(s, 'utf8').toString('base64')}`;
+  const unprotectFn = (c) => Buffer.from(c.replace(/^mock-enc:/, ''), 'base64').toString('utf8');
+  const vault = createByokVault({
+    vaultPath: join(dir, 'vault.json'),
+    protectFn,
+    unprotectFn,
+    credBridge: {
+      readStatus: () => ({ present: true, mask: 'AIza…1234', fingerprint: 'fp1', target: ANTIGRAVITY_BYOK_TARGET }),
+      readSecret: () => null,
+      writeSecret: () => ({ ok: true }),
+      deleteSecret: () => ({ ok: true, existed: false }),
+    },
+  });
+
+  try {
+    const backend = createQuotaPilotBackend({
+      configPath: join(dir, 'cfg.json'),
+      statePath: join(dir, 'state.json'),
+      byokVault: vault,
+      bootSystemByok: { present: true, mask: 'AIza…1234', fingerprint: 'fp1' },
+      env: {},
+      now: () => clock,
+    });
+    backend.updateConfig({ monthlyBaselineRemainingUsd: 0, monthlyBaselineDate: '2026-12-10' });
+    backend.updatePrepayConfig({
+      prepayEnabled: true,
+      prepayBaselineBalanceUsd: 28.49,
+      prepayAutoRechargeEnabled: true,
+      prepayAutoRechargeThresholdUsd: 10,
+      prepayLagBufferUsd: 5,
+      calibrateNow: true,
+    });
+
+    // First observation establishes watermark (does NOT bill historical tokens!)
+    clock += 1000;
+    backend.observeConversationUsage('conv-a', {
+      generation: { model: 'gemini-4-neon' },
+      conversationUsage: { uncached: 500_000, cacheRead: 0, cacheWrite: 0, output: 100_000, total: 600_000, requests: 3 },
+    });
+    assert.equal(backend.getState().prepay.realtimeRawUsd, 0);
+
+    // Second observation bills ONLY the new delta: 500k uncached ($1) + 100k output ($1.2) = $2.20
+    clock += 5000;
+    backend.observeConversationUsage('conv-a', {
+      generation: { model: 'gemini-4-neon' },
+      conversationUsage: { uncached: 1_000_000, cacheRead: 0, cacheWrite: 0, output: 200_000, total: 1_200_000, requests: 4 },
+    });
+    assert.equal(backend.getState().prepay.realtimeRawUsd, 2.2);
+    assert.equal(backend.getState().prepay.estimatedBalanceUsd, 26.29);
+    assert.equal(backend.getState().prepay.safeSpendableUsd, 11.29);
+
+    // Record a +$50 top-up: adds onto current estimated balance (26.29 + 50 = 76.29), clears old realtime ledger, extends expiry +1 year
+    clock += 5000;
+    const topup = backend.recordPrepayTopup({ amountUsd: 50, extendExpiryOneYear: true });
+    assert.equal(topup.ok, true);
+    assert.equal(topup.newBalanceUsd, 76.29);
+    assert.equal(backend.getState().prepay.estimatedBalanceUsd, 76.29);
+    assert.equal(backend.getState().prepay.realtimeRawUsd, 0);
+    assert.equal(backend.getState().prepay.expiryDate, '2027-12-10');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

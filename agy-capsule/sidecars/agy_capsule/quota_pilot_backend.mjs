@@ -11,7 +11,10 @@ import {
 } from './quota_pilot_config.mjs';
 import {
   computeCreditSummary,
+  computePrepaySummary,
   createServiceAccountTokenProvider,
+  estimateGeminiApiCostUsd,
+  formatLocalYmd,
   loadServiceAccountMeta,
   queryBigQueryBilling,
 } from './quota_pilot_bq.mjs';
@@ -161,11 +164,21 @@ export function createQuotaPilotBackend({
     ultraRecoveredAt: 0,
     cashAlertSent: false,
     monthlyLagSentDay: '',
+    prepayTouchedSent: false,
+    prepayRiskTier: null, // 'risk' | 'critical' | null
   };
 
-  // Seed last persisted BQ observation if present so UI renders immediately before first live poll.
+  let prepayRealtimeLedger = [];
+  const convUsageWatermarks = new Map();
+
+  // Seed last persisted BQ observation & unbilled realtime ledger if present so UI renders immediately before first live poll.
   const prevState = readJsonSafe(statePath, null);
   if (prevState?.bq && typeof prevState.bq === 'object') bqObs = prevState.bq;
+  if (Array.isArray(prevState?.prepayRealtimeLedger)) {
+    prepayRealtimeLedger = prevState.prepayRealtimeLedger
+      .filter(e => e && Number.isFinite(Number(e.ts)) && Number(e.usd) > 0)
+      .slice(-256);
+  }
   if (Array.isArray(prevState?.ultra?.groups) && prevState.ultra.groups.length) {
     ultraGroups = prevState.ultra.groups;
     ultraObservedAt = Number(prevState.ultra.observedAt) || 0;
@@ -215,11 +228,24 @@ export function createQuotaPilotBackend({
     return sysByok;
   }
 
+  function pruneRealtimeLedger(config) {
+    const bqLatestMs = bqObs?.latestUsageEnd ? Date.parse(String(bqObs.latestUsageEnd)) : 0;
+    const cutoff = Math.max(Number(config?.prepayBaselineAt || 0), Number.isFinite(bqLatestMs) ? bqLatestMs : 0);
+    if (cutoff > 0 && prepayRealtimeLedger.length) {
+      prepayRealtimeLedger = prepayRealtimeLedger.filter(e => Number(e.ts) > cutoff);
+    }
+    if (prepayRealtimeLedger.length > 256) {
+      prepayRealtimeLedger = prepayRealtimeLedger.slice(-256);
+    }
+  }
+
   function buildState() {
     const config = configStore.read();
+    pruneRealtimeLedger(config);
     const activeMode = getActiveMode();
     const ultra = summarizeUltra(ultraGroups, ultraObservedAt, ultraSource);
     const credits = computeCreditSummary(config, bqObs, now());
+    const prepay = computePrepaySummary(config, credits, bqObs, prepayRealtimeLedger, { activeMode, nowTs: now() });
     const configured = Boolean(config.projectId && config.credentialsPath);
     const credentialsExist = Boolean(config.credentialsPath && existsSync(config.credentialsPath));
     const byok = buildByokSummary();
@@ -230,6 +256,8 @@ export function createQuotaPilotBackend({
       credentialsExist,
       ultra,
       credits,
+      prepay,
+      prepayRealtimeLedger,
       byok,
       bq: bqObs || { status: configured ? 'pending' : 'unconfigured' },
       switchState: { ...switchState },
@@ -243,6 +271,7 @@ export function createQuotaPilotBackend({
         blockThirdPartyInVertex: config.blockThirdPartyInVertex,
         toastNotifications: config.toastNotifications,
         includeFutureMonthlyInTarget: config.includeFutureMonthlyInTarget,
+        prepayEnabled: config.prepayEnabled,
       },
       diagnostics: lastDiagnostics,
       updatedAt: now(),
@@ -288,9 +317,40 @@ export function createQuotaPilotBackend({
 
     if (state.credits?.cashAlert && !notified.cashAlertSent) {
       notified.cashAlertSent = true;
-      notifyImpl('GCP 现金计费红警！', `BigQuery 检测到非赠金净支出 $${state.credits.netCashCostUsd}，请核对是否误选第三方模型或赠金已耗尽。`);
+      notifyImpl('Vertex AI 现金计费红警！', `BigQuery 检测到 Vertex 线路非赠金净支出 $${state.credits.vertexNetCashCostUsd}，请核对是否误选第三方模型或赠金已耗尽。`);
     } else if (!state.credits?.cashAlert) {
       notified.cashAlertSent = false;
+    }
+
+    const p = state.prepay;
+    if (p?.enabled) {
+      const nextRisk = p.autoRechargeCritical ? 'critical' : p.autoRechargeRisk ? 'risk' : null;
+      if (nextRisk === null) {
+        notified.prepayRiskTier = null;
+      } else if (notified.prepayRiskTier !== nextRisk && !(notified.prepayRiskTier === 'critical' && nextRisk === 'risk')) {
+        notified.prepayRiskTier = nextRisk;
+        if (nextRisk === 'critical') {
+          notifyImpl(
+            '【紧急】自有预付余额已触及自动充值门槛！',
+            `估算仅剩 $${p.estimatedBalanceUsd.toFixed(2)}（门槛 $${p.autoRechargeThresholdUsd}），可能随时触发自动扣卡 $${p.autoRechargeAmountUsd}，建议立即切回 Ultra / Vertex。`,
+          );
+        } else {
+          notifyImpl(
+            '【防自动充值预警】自有预付余额进入延迟缓冲带',
+            `估算剩 $${p.estimatedBalanceUsd.toFixed(2)}（安全可花 $${p.safeSpendableUsd.toFixed(2)}，已计入 $${p.lagBufferUsd} 延迟缓冲），逼近门槛 $${p.autoRechargeThresholdUsd}。`,
+          );
+        }
+      }
+
+      if (p.touchedWhileCreditsRemain && !notified.prepayTouchedSent) {
+        notified.prepayTouchedSent = true;
+        notifyImpl(
+          'Mode A 守财提醒：已动用自有预付余额',
+          `免费赠金尚余 $${state.credits.totalRemainingUsd.toFixed(2)}，但检测到自有预付钱包产生支出（BQ $${p.bqCashSpentUsd} / 实时估算 $${p.realtimeSpillUsd}），建议优先用完免费赠金。`,
+        );
+      } else if (!p.touchedWhileCreditsRemain) {
+        notified.prepayTouchedSent = false;
+      }
     }
 
     const today = new Date(now()).toISOString().slice(0, 10);
@@ -298,6 +358,53 @@ export function createQuotaPilotBackend({
       notified.monthlyLagSentDay = today;
       notifyImpl('本月 $40 赠金燃尽提醒', `本月仅剩 ${state.credits.monthlyDaysLeft} 天，月度赠金尚余 $${state.credits.monthlyRemainingUsd}，建议切入 Vertex 跑重任务。`);
     }
+  }
+
+  function observeConversationUsage(convId, snapshot) {
+    if (!convId || !snapshot?.conversationUsage) return;
+    if (getActiveMode() !== 'byok') return;
+    const cu = snapshot.conversationUsage;
+    const cur = {
+      uncached: Math.max(0, Number(cu.uncached || 0)),
+      cacheRead: Math.max(0, Number(cu.cacheRead || 0)),
+      cacheWrite: Math.max(0, Number(cu.cacheWrite || 0)),
+      output: Math.max(0, Number(cu.output || 0)),
+      total: Math.max(0, Number(cu.total || 0)),
+      requests: Math.max(0, Number(cu.requests || 0)),
+    };
+    const prev = convUsageWatermarks.get(convId);
+    if (!prev) {
+      if (convUsageWatermarks.size > 64) convUsageWatermarks.clear();
+      convUsageWatermarks.set(convId, cur);
+      return;
+    }
+    if (cur.requests <= prev.requests && cur.total <= prev.total) return;
+    const dUncached = Math.max(0, cur.uncached - prev.uncached);
+    const dCacheRead = Math.max(0, cur.cacheRead - prev.cacheRead);
+    const dCacheWrite = Math.max(0, cur.cacheWrite - prev.cacheWrite);
+    const dOutput = Math.max(0, cur.output - prev.output);
+    convUsageWatermarks.set(convId, cur);
+
+    const model = String(snapshot.generation?.model || snapshot.subagent?.model || '');
+    const usd = estimateGeminiApiCostUsd({
+      model,
+      uncached: dUncached,
+      cacheRead: dCacheRead,
+      cacheWrite: dCacheWrite,
+      output: dOutput,
+      contextTokens: Number(snapshot.contextTokens || 0),
+    });
+    if (usd <= 0) return;
+
+    prepayRealtimeLedger.push({
+      ts: now(),
+      usd,
+      model: model.slice(0, 64),
+      tokens: dUncached + dCacheRead + dCacheWrite + dOutput,
+    });
+    if (prepayRealtimeLedger.length > 256) prepayRealtimeLedger = prepayRealtimeLedger.slice(-256);
+    const state = persistAndNotifyUi();
+    evaluateNotifications(state);
   }
 
   function observeHostQuota(quotaGroups, cloudPaygo = false, at = now()) {
@@ -576,9 +683,76 @@ export function createQuotaPilotBackend({
     return {
       ok: true,
       state,
+      config: configStore.read(),
       vault: vault.getSummary(),
       systemCred: { ...sysByok },
     };
+  }
+
+  function updatePrepayConfig(patch = {}) {
+    if (!patch || typeof patch !== 'object') return { ok: false, error: '无效配置数据' };
+    const current = configStore.read();
+    const nextPatch = {};
+    const fields = [
+      'prepayEnabled',
+      'prepayBaselineBalanceUsd',
+      'prepayBaselineDate',
+      'prepayLastTopupAmountUsd',
+      'prepayExpiryDate',
+      'prepayAutoRechargeEnabled',
+      'prepayAutoRechargeThresholdUsd',
+      'prepayAutoRechargeAmountUsd',
+      'prepayLagBufferUsd',
+    ];
+    for (const k of fields) {
+      if (k in patch) nextPatch[k] = patch[k];
+    }
+    const ts = now();
+    const balanceChanged = 'prepayBaselineBalanceUsd' in nextPatch
+      && Math.abs(Number(nextPatch.prepayBaselineBalanceUsd) - Number(current.prepayBaselineBalanceUsd)) > 0.001;
+    if (patch.calibrateNow === true || balanceChanged || (nextPatch.prepayEnabled === true && !current.prepayBaselineAt)) {
+      nextPatch.prepayBaselineAt = ts;
+      if (!nextPatch.prepayBaselineDate) nextPatch.prepayBaselineDate = formatLocalYmd(ts);
+      prepayRealtimeLedger = prepayRealtimeLedger.filter(e => Number(e.ts) > ts);
+      notified.prepayTouchedSent = false;
+      notified.prepayRiskTier = null;
+    }
+    const config = configStore.update(nextPatch);
+    const state = persistAndNotifyUi();
+    evaluateNotifications(state);
+    return { ok: true, config, state, vault: vault.getSummary(), systemCred: { ...sysByok } };
+  }
+
+  function recordPrepayTopup({ amountUsd = 0, extendExpiryOneYear = true } = {}) {
+    const add = Math.round((Number(amountUsd) || 0) * 100) / 100;
+    if (!Number.isFinite(add) || add <= 0 || add > 50000) {
+      return { ok: false, error: '充值金额必须大于 0' };
+    }
+    const currentState = buildState();
+    const base = currentState.prepay?.enabled ? currentState.prepay.estimatedBalanceUsd : 0;
+    const nextBalance = Math.round((base + add) * 100) / 100;
+    const ts = now();
+    const todayYmd = formatLocalYmd(ts);
+    const patch = {
+      prepayEnabled: true,
+      prepayBaselineBalanceUsd: nextBalance,
+      prepayBaselineDate: todayYmd,
+      prepayBaselineAt: ts,
+      prepayLastTopupAmountUsd: add,
+    };
+    if (extendExpiryOneYear !== false) {
+      const d = new Date(ts);
+      const nextY = d.getFullYear() + 1;
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      patch.prepayExpiryDate = `${nextY}-${mm}-${dd}`;
+    }
+    prepayRealtimeLedger = [];
+    notified.prepayTouchedSent = false;
+    notified.prepayRiskTier = null;
+    const config = configStore.update(patch);
+    const state = persistAndNotifyUi();
+    return { ok: true, addedUsd: add, newBalanceUsd: nextBalance, config, state, vault: vault.getSummary(), systemCred: { ...sysByok } };
   }
 
   function addByokKey(payload = {}) {
@@ -635,6 +809,7 @@ export function createQuotaPilotBackend({
         source: state.ultra.source,
       },
       credits: state.credits,
+      prepay: state.prepay,
       byok: state.byok,
       bq: {
         status: state.bq?.status || 'pending',
@@ -692,6 +867,7 @@ export function createQuotaPilotBackend({
       return next;
     },
     observeHostQuota,
+    observeConversationUsage,
     pollCliQuota,
     refreshBigQuery,
     handleAction,
@@ -704,5 +880,7 @@ export function createQuotaPilotBackend({
     deleteByokKey,
     importSystemByokKey,
     testByokKey,
+    updatePrepayConfig,
+    recordPrepayTopup,
   };
 }

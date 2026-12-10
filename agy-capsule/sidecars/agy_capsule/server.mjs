@@ -315,6 +315,9 @@ function syncQuotaActivity() {
 }
 
 function observeConversationCompletion(convId, snapshot) {
+  if (convId && snapshot?.conversationUsage) {
+    quotaPilot.observeConversationUsage(convId, snapshot);
+  }
   if (!quotaManaged || !convId || !snapshot?.turnSpeed) return;
   const isActive = snapshot.turnSpeed.hasActiveStep === true;
   const completedAtMs = Number(snapshot.turnSpeed.completedAtMs || 0);
@@ -950,6 +953,8 @@ export async function startPanel(loadSdk = () => import('sidecar_sdk'), env = pr
   app.api('/api/quota-pilot/byok/delete', (data) => quotaPilot.deleteByokKey(data?.keyId), 'POST');
   app.api('/api/quota-pilot/byok/import-system', (data) => quotaPilot.importSystemByokKey(data?.label), 'POST');
   app.api('/api/quota-pilot/byok/test', async (data) => quotaPilot.testByokKey(data?.keyId), 'POST');
+  app.api('/api/quota-pilot/prepay/config', (data) => quotaPilot.updatePrepayConfig(data), 'POST');
+  app.api('/api/quota-pilot/prepay/topup', (data) => quotaPilot.recordPrepayTopup(data), 'POST');
   app.api('/api/alter/state', () => ({
     ok: true,
     config: sanitizeAlterConfigForClient(alterConfigStore.read()),

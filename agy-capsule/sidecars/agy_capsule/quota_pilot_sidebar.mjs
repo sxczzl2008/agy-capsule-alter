@@ -60,6 +60,11 @@ export const QUOTA_PILOT_SIDEBAR_STATS_HTML = `
             <div class="qp-box-v" id="qp-v-trial">--</div>
             <div class="qp-box-s" id="qp-s-trial">--</div>
           </div>
+          <div class="qp-box">
+            <div class="qp-box-k">自有预付余额 (独立 · Mode A)</div>
+            <div class="qp-box-v" id="qp-v-prepay">未启用</div>
+            <div class="qp-box-s" id="qp-s-prepay">可在「Gemini API 密钥」面板校准</div>
+          </div>
         </div>
         <div class="qp-actions">
           <button type="button" class="qp-btn" id="qp-btn-ultra" data-target="ultra">切 Ultra 订阅</button>
@@ -133,6 +138,22 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
             ? ('剩 ' + c.trialDaysLeft + ' 天 · 合并需日均 ' + fmtUsd(c.combinedDailyTargetUsd))
             : '请到设置填入到期日';
         }
+        const p = st.prepay || {};
+        if ($('qp-v-prepay')) {
+          $('qp-v-prepay').textContent = p.enabled
+            ? (((p.realtimeSpillUsd || 0) > 0 ? '≈' : '') + fmtUsd(p.estimatedBalanceUsd))
+            : '未启用';
+        }
+        if ($('qp-s-prepay')) {
+          if (p.enabled) {
+            const safeTxt = p.autoRechargeEnabled
+              ? ('安全可花 ' + fmtUsd(p.safeSpendableUsd) + ' · 门槛 ' + fmtUsd(p.autoRechargeThresholdUsd) + '+缓冲 ' + fmtUsd(p.lagBufferUsd))
+              : ('缓冲垫 ' + fmtUsd(p.lagBufferUsd));
+            $('qp-s-prepay').textContent = safeTxt + ' · 全盘 ' + fmtUsd(p.totalPortfolioUsd);
+          } else {
+            $('qp-s-prepay').textContent = '在「Gemini API 密钥」面板录入与校准';
+          }
+        }
         const bq = st.bq || {};
         const bqLabel = bq.status === 'ok' ? ('BigQuery 已对账' + (c.cashAlert ? ' · 现金红警!' : ''))
           : bq.status === 'awaiting_table' ? 'BigQuery 已连通（待首表）'
@@ -175,7 +196,16 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
             msgEl.textContent = sw.message;
           } else if (c.cashAlert) {
             msgEl.dataset.err = 'true';
-            msgEl.textContent = '警告：检测到非赠金现金支出 ' + fmtUsd(c.netCashCostUsd) + '！';
+            msgEl.textContent = '警告：Vertex AI 检测到非赠金现金支出 ' + fmtUsd(c.vertexNetCashCostUsd) + '！';
+          } else if (p.autoRechargeCritical) {
+            msgEl.dataset.err = 'true';
+            msgEl.textContent = '紧急：自有预付余额已触及自动充值门槛 ' + fmtUsd(p.autoRechargeThresholdUsd) + '，可能触发自动扣卡 ' + fmtUsd(p.autoRechargeAmountUsd) + '！';
+          } else if (p.autoRechargeRisk) {
+            msgEl.dataset.err = 'true';
+            msgEl.textContent = '防自动充值预警：含延迟缓冲后安全可花仅 ' + fmtUsd(p.safeSpendableUsd) + '（门槛 ' + fmtUsd(p.autoRechargeThresholdUsd) + '）。';
+          } else if (p.touchedWhileCreditsRemain) {
+            msgEl.dataset.err = 'false';
+            msgEl.textContent = 'Mode A 守财提醒：免费赠金尚余 ' + fmtUsd(c.totalRemainingUsd) + '，但已开始动用自有预付余额。';
           } else if (st.diagnostics) {
             const dg = st.diagnostics;
             msgEl.dataset.err = 'false';

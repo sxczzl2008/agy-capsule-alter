@@ -737,7 +737,7 @@ test('Slice 2 runtime bundle compiles cleanly and sidebar HTML exposes thinking-
   assert.match(bundle.code, /createAlterThinkingOverlayRuntime/);
   assert.match(bundle.code, /onAlterBridgeEvent/);
 
-  assert.equal(PANEL_VERSION, 191);
+  assert.equal(PANEL_VERSION, 192);
   const html = createSidebarHtml({ version: '1.8.0', releasesUrl: 'https://example.test' });
   assert.match(html, /alt-tr-enabled/);
   assert.match(html, /alt-tr-timing-seg/);
