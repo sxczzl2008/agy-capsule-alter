@@ -7,31 +7,45 @@
 
 ## What This Fork Adds
 
-Designed with minimal upstream touchpoints (only 3 upstream files lightly hooked; all new features live in standalone `quota_pilot_*.mjs` modules and `hooks.json`) to support a mixed **Google AI Ultra + GCP Vertex AI credit** workflow on Windows:
+Designed with minimal upstream touchpoints (keeping new logic in standalone `quota_pilot_*.mjs` / `alter_*.mjs` modules and `hooks.json`, never modifying `Antigravity.exe` or `app.asar`) to support a mixed **Google AI Ultra + GCP Vertex AI Credit + Personal Gemini API (BYOK)** workflow on Windows, plus long-session workbench & thinking-translation enhancements:
 
-1. **Composer Footer "Quota Pilot" Pill & Popover**
-   - Displays the active route (`Ultra` / `Vertex`), remaining GCP credit pools, and 0–20% low-quota warning states right beside the native quota pill.
-   - Polls `agy usage --json` (with `AGY_ADC_AUTH` stripped) so Ultra 5h/weekly recovery countdowns stay live even while Antigravity is running in Vertex AI mode.
-   - Tracks both recurring monthly credits and 90-day GCP free credits with target daily burn rate and cash-charge red alerts.
-2. **Windowless Detached Route Switching (Windows)**
-   - One-click switch between Ultra and GCP Vertex AI (`AGY_ADC_AUTH=true`) directly from the composer popover or sidebar — no terminal windows left open, launched cleanly in Interactive Session 1 via `explorer.exe` (`Shell.Application` hidden), automatically preserving loopback-only `--remote-debugging-port=0 --remote-debugging-address=127.0.0.1` and resetting stale `config.json` `enableAdc` flags.
-3. **Zero-Dependency Node BigQuery Billing Reconciliation**
-   - Uses Node built-in `node:crypto` (RS256 JWT) + `fetch` to query `gcp_billing_export_v1_*` (`cost` and `UNNEST(credits)`) with `X-Goog-User-Project`, plus one-click environment diagnostics in the sidebar.
-4. **Lifecycle Guardrail Hooks (`hooks.json`)**
-   - `PreInvocation`: Hard-blocks third-party models (e.g. Claude/GPT) while in Vertex AI mode so usage stays on first-party Gemini models covered by GCP trial credits; emits deduplicated low-quota alerts in Ultra mode.
-   - `Stop`: Optional zero-quota auto-switch to Vertex AI when the agent reaches a safe `fullyIdle` stop point and remaining credits stay above the configured safety floor.
+1. **Composer Footer "Quota Pilot" Pill & 3-Way Windowless Route Switching (`Ultra` ↔ `Vertex` ↔ `Gemini API`)**
+   - Displays the active route (`Ultra` / `Vertex` / `API`), remaining GCP credit pools, and 0–20% low-quota warning states right beside the native quota pill, with one-click 3-way route buttons inside the popover.
+   - Polls `agy usage --json` (with `AGY_ADC_AUTH` stripped) so Ultra 5h/weekly recovery countdowns stay live even while Antigravity runs in Vertex AI or Gemini API mode.
+   - Switches cleanly on Windows via a detached hidden Node relauncher (`explorer.exe` `Shell.Application` in Interactive Session 1), preserving loopback-only `--remote-debugging-port=0 --remote-debugging-address=127.0.0.1` and resetting stale `config.json` `enableAdc` flags:
+     - **L1 Ultra / L2 Vertex**: automatically clears `antigravity.byok:gemini_api_key` from Windows Credential Manager (while keeping your encrypted keys intact in the local vault) and relaunches with or without `AGY_ADC_AUTH=true`.
+     - **L3 Gemini API (BYOK)**: decrypts the selected key from the local DPAPI vault before stopping Antigravity (never passes plaintext keys in CLI arguments), writes the exact UTF-8 Windows Generic Credential (`antigravity.byok:gemini_api_key`), and relaunches.
+2. **Dedicated "Gemini API Key Vault" Aux Pane (`/byok`, Isolated from Thinking Translation)**
+   - Registers a separate auxiliary-pane view (`/byok`) dedicated exclusively to main-chat Gemini API keys and 3-way route switching — completely separated from the Thinking Translation OpenAI settings.
+   - Encrypts multiple named Google AI Studio keys locally with **Windows DPAPI (`CurrentUser`)**; supports rename, default selection, fingerprint deduplication, one-click import of an existing system credential, and read-only connectivity tests via the `x-goog-api-key` header (never in URLs).
+   - Includes a gentle two-click confirmation when switching to L3 Gemini API while Ultra quota or GCP credits still have remaining balance.
+3. **Zero-Dependency Node BigQuery Billing Reconciliation & Guardrail Hooks (`hooks.json`)**
+   - Uses Node built-in `node:crypto` (RS256 JWT) + `fetch` to query `gcp_billing_export_v1_*` (`cost` and `UNNEST(credits)`) with `X-Goog-User-Project`, tracking recurring monthly credits, 90-day trial credits, target burn rates, and net cash-cost alerts.
+   - `PreInvocation`: Hard-blocks third-party models (e.g. Claude/GPT) while in L2 Vertex AI mode so usage stays on first-party Gemini models covered by GCP trial credits; emits deduplicated low-quota alerts in Ultra mode; stays silent in BYOK mode.
+   - `Stop`: Optional zero-quota auto-switch to Vertex AI at safe `fullyIdle` stops while remaining credits stay above the safety floor.
+4. **Workbench Enhancements, Host Performance & 5-Tier Thinking Translation**
+   - Independent toggles for host animation throttling, Tailwind group-selector reindexing, sticky/collapsible long code blocks, 4-mode prompt navigation (right timeline / left outline modal / both / off), `Alt+↑/↓` turn jumps, Windows middle-click smooth scroll, and conversation context menu (`/btw`, `/plan`, thinking translation toggle; `Shift+Right-Click` for native menu).
+   - Non-destructive Chinese thinking-body translation (OFF by default; defaults to settled-only timing to avoid burning quota on auto-collapsed streaming thoughts, with an explicit opt-in streaming mode), supporting Immersive Chinese / Bilingual / Original views and a strict 5-tier fallback chain (`1. AGY 3P Claude` → `2. OpenAI API` → `3. Gemini CLI` → `4. Local Strata` → `5. Free`), plus lightweight cross-plugin bridging to the standalone [sxczzl2008/agy-local-model](https://github.com/sxczzl2008/agy-local-model) plugin.
 
-## Privacy & Local Configuration
+## Privacy, Key Isolation & Non-Push Safeguards
 
-No personal GCP project IDs, billing accounts, service account paths, keys, or balances are stored in this repository. All user settings live exclusively on the local machine at `%USERPROFILE%\.gemini\config\agy-capsule\quota-pilot-config.json` (editable via the sidebar Settings tab).
+Four built-in safeguards strictly prevent personal API keys, DPAPI vaults, or private local configs from ever being synced or pushed to GitHub:
 
-## Install & Sync Upstream (Windows)
+1. **Out-of-Repo Storage**: All user credentials and personal configs live exclusively under `%USERPROFILE%\.gemini\config\agy-capsule\` (`gemini-byok-vault.json`, `quota-pilot-config.json`, `alter-workbench-config.json`) — strictly outside both the Git repository and the deployed plugin folder.
+2. **`.gitignore` + Deploy Exclusions**: `.gitignore` and `scripts/sync-alter.ps1` (`robocopy /XF`) explicitly exclude all private vault/config/key/credential files.
+3. **Automated Privacy Guard Test (`test/privacy-guard.test.mjs`)**: Runs `scripts/check-privacy.mjs` on every test run and deployment to reject any tracked API keys, DPAPI ciphertext blobs, private keys, or personal GCP config files and verify all default storage paths resolve outside the repository.
+4. **Git `pre-push` Hook (`scripts/install-git-hooks.ps1`)**: Installs a local `.git/hooks/pre-push` hook that scans every outgoing commit range and blocks `git push` if any personal credential or private file is detected.
+
+## Install, Enable Privacy Hook & Sync Upstream (Windows)
 
 ```powershell
-# Deploy to %USERPROFILE%\.gemini\config\plugins\agy-capsule-alter
+# Run privacy audit + full test suite and deploy to %USERPROFILE%\.gemini\config\plugins\agy-capsule-alter
 .\install-alter.bat
 
-# Pull upstream Lumidarin/agy-capsule updates, run tests, and redeploy
+# (Recommended) Install local git pre-push privacy guard hook
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-git-hooks.ps1
+
+# Pull upstream Lumidarin/agy-capsule updates, run checks/tests, and redeploy
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\sync-alter.ps1 -SyncUpstream
 ```
 

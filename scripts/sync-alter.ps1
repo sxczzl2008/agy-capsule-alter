@@ -21,6 +21,15 @@ if ($SyncUpstream) {
 }
 
 if (-not $SkipTests) {
+    Write-Host "[Privacy] Scanning repository for private API keys or local configs..."
+    Push-Location $RepoRoot
+    try {
+        & node (Join-Path $RepoRoot 'scripts\check-privacy.mjs')
+        if ($LASTEXITCODE -ne 0) { throw "Privacy guard failed with exit code $LASTEXITCODE" }
+    } finally {
+        Pop-Location
+    }
+
     Write-Host "[Test] Running Node test suite..."
     Push-Location $RepoRoot
     try {
@@ -45,7 +54,7 @@ New-Item -ItemType Directory -Path $destination -Force | Out-Null
 $marker = Join-Path $destination '.update-in-progress'
 Set-Content -LiteralPath $marker -Value 'Updating agy-capsule-alter' -Encoding ASCII
 try {
-    & robocopy.exe $source $destination /MIR /XJ /XF .update-in-progress /NFL /NDL /NJH /NJS /NP /R:2 /W:1 | Out-Null
+    & robocopy.exe $source $destination /MIR /XJ /XF .update-in-progress gemini-byok-vault.json quota-pilot-config.json quota-pilot-state.json quota-pilot-hook-memo.json alter-workbench-config.json alter-translate-cache.json .env *.key *.pem /NFL /NDL /NJH /NJS /NP /R:2 /W:1 | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
 
     # Brand deployed plugin.json so it never collides with stock agy-capsule or gets overwritten by upstream updater.
@@ -53,7 +62,7 @@ try {
     $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     $manifest.name = $PluginDirName
     $manifest.displayName = "$PluginDirName · 赠金领航"
-    $manifest.description = "Customized fork of agy-capsule with Ultra/GCP Vertex AI detached one-click switching, BigQuery credit burn tracking, and Vertex third-party model guardrails."
+    $manifest.description = "Customized fork of agy-capsule with Ultra / GCP Vertex AI / Gemini API (DPAPI Vault) 3-way detached switching, isolated /byok key vault, BigQuery credit burn tracking, 5-tier thinking translation, and workbench enhancements."
     [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 10) + "`n", [Text.UTF8Encoding]::new($false))
 
     # Brand deployed sidecar.json UI tab title and keep standalone node.exe if present.

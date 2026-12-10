@@ -15,3 +15,21 @@ Thumbs.db
 # Internal task checklists (kept local only)
 /TASKS.md
 /TODO.md
+
+# Local private credentials, DPAPI API key vaults, and user configs (NEVER commit or push)
+gemini-byok-vault.json
+quota-pilot-config.json
+quota-pilot-state.json
+quota-pilot-hook-memo.json
+alter-workbench-config.json
+alter-translate-cache.json
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+*service-account*.json
+*credentials*.json
+*byok*vault*.json
+*secrets*.json

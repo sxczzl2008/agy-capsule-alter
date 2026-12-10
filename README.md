@@ -7,54 +7,74 @@
 
 ## 为什么做这个魔改版
 
-原版 `agy-capsule` 已经把 Antigravity 输入框底栏的监控胶囊做得非常顺手，但在“**Google AI Ultra 订阅 + GCP Vertex AI 免费赠金（月度赠金 / 90 天试用赠金）混合切换**”的个人工作流下，还缺少线路切换、跨模式额度跟踪、账单对账与误扣卡防呆能力。
+原版 `agy-capsule` 已经把 Antigravity 桌面端输入框底栏的监控胶囊做得非常顺手。本魔改版围绕**多线路额度统筹、Gemini API 密钥免重复粘贴、长会话交互提速与思考正文中文阅读**，以**极低侵入**方式（尽量把新增逻辑收拢在独立 `quota_pilot_*.mjs` / `alter_*.mjs` 模块与 `hooks.json`，不改动 `Antigravity.exe` 或 `app.asar` 本体）扩展了四大块能力，同时保留随时同步上游更新的能力。
 
-本自用版以**极低侵入**方式（仅对上游 3 个核心文件做少量挂钩，新增逻辑全部收拢在独立 `quota_pilot_*.mjs` 模块与 `hooks.json`）在底栏胶囊和侧边栏内补齐了整套赠金领航工作流，同时保留随时同步上游更新的能力。
+---
 
-## 相比原版的核心新增内容
+## 相比原版的核心新增功能
 
-### 1. 输入框底栏「赠金领航」胶囊与概览浮层
-- 在原版配额胶囊右侧新增独立线路胶囊（`⚡ Ultra` / `✦ Vertex`），直观显示当前生效线路、赠金池剩余余额，以及 Ultra 进入 0–20% 低额度区间时的黄/红预警态。
-- **悬停展开 / 点击固定**浮层卡片：
-  - **跨模式 Ultra 实时监控**：即使桌面端已切入 GCP Vertex AI（ADC）模式，后台仍通过剥离 `AGY_ADC_AUTH` 的 `agy usage --json` 持续监测 Ultra 的 5h/周剩余与重置倒计时，并在回满后提醒回切。
-  - **双赠金池燃尽进度**：分开跟踪每月刷新的优先赠金池与 90 天 GCP 试用赠金池，结合到期日自动计算建议日均燃尽速率；检测到非赠金净现金支出时立即亮红警。
-  - **浮层内一键操作**：直接点击切换线路（支持可取消倒计时与立即切换）、开关「归零自动切 Vertex」、手动刷新额度与账单。
+### 1. 「赠金领航」底栏胶囊与三态无黑框一键切换（Ultra ↔ Vertex ↔ Gemini API）
+- **输入框底栏线路胶囊与浮层**：在原版配额胶囊右侧新增独立线路胶囊（`Ultra` / `Vertex` / `API`），直观显示当前生效线路、GCP 赠金余量与 Ultra 0–20% 预警态；浮层内直接提供 **Ultra / Vertex / Gemini API** 三态切换按钮。
+- **跨模式 Ultra 实时监控**：即使桌面端运行在 GCP Vertex AI（ADC）或个人 Gemini API（BYOK）模式下，后台仍通过剥离 `AGY_ADC_AUTH` 的 `agy usage --json` 持续监测 Ultra 的 5h/周额度与重置倒计时，并在回满后提醒回切。
+- **Windows 无黑框脱离式重启切换**：通过 `explorer.exe`（`Shell.Application` 隐藏会话）在独立桌面会话拉起纯 Node 重启器，全程零黑框闪窗、自动保留回环 CDP 参数（`--remote-debugging-port=0 --remote-debugging-address=127.0.0.1`）并清理 `config.json` 中残留的 `enableAdc: true`：
+  - **切 `L1 Ultra 订阅`**：自动移除系统凭据 `antigravity.byok:gemini_api_key`，立即恢复 Ultra 5h/周额度与 Claude/GPT 模型目录（保险箱内的密钥原样保留）；
+  - **切 `L2 GCP Vertex 赠金`**：自动移除系统 BYOK 凭据并以 `AGY_ADC_AUTH=true` + 服务账号 JSON 启动，优先消耗每月赠金与 90 天试用赠金；
+  - **切 `L3 个人 Gemini API (BYOK)`**：重启前先从本机 DPAPI 保险箱解密校验（失败不关正在运行的 App），命令行**不传明文 Key**，自动写入 UTF-8 系统凭据 `antigravity.byok:gemini_api_key` 后拉起，彻底告别在官方设置里反复复制粘贴与删除。
 
-### 2. Windows 无黑框脱离式一键热切换（Ultra ↔ GCP Vertex AI）
-- 不再需要手动开终端敲命令或挂着 PowerShell 窗口（避免关闭终端连带关掉 Antigravity）。
-- 后端通过 `explorer.exe`（`Shell.Application` 隐藏会话）在独立桌面会话拉起纯 Node 重启器，静默优雅关闭并按目标环境变量（`AGY_ADC_AUTH=true` + 本机服务账号 JSON 或纯 Ultra 态）重新拉起 `Antigravity.exe`：
-  - 全程零黑框闪窗、完全脱离进程树；
-  - 重启时自动携带 `--remote-debugging-port=0 --remote-debugging-address=127.0.0.1` 确保底栏胶囊无缝重连；
-  - 自动清理 `~/.gemini/config/config.json` 中残留的 `enableAdc: true`，防止切回 Ultra 时被配置锁死在 ADC 模式。
+### 2. 独立「Gemini API 密钥保险箱」面板（`/byok`，与思考中译彻底分离）
+- 在右侧辅栏注册独立面板视图 **`Gemini API 密钥`**（路由 `/byok`），物理隔离于「赠金领航 → 设置」里的思考中译配置，绝不混放。
+- **Windows DPAPI (`CurrentUser`) 加密托管**：支持保存多套命名 Google AI Studio API Key（新增、改名、设为默认、指纹去重、删除、一键导入系统已有密钥），页面 DOM 仅显示前后 4 位掩码，绝不回传明文或密文。
+- **只读连通测通**：通过 `x-goog-api-key` 请求头调用官方只读 `models` 列表校验可用性（密钥不拼进 URL、不消耗推理额度）。
+- **防误切提醒**：当 Ultra 或 Vertex 赠金尚有余量时，切入 L3 个人 Gemini API 前提供轻量二次确认防误烧。
 
-### 3. 纯 Node 直连 GCP BigQuery 账单对账与侧边栏体检
-- 零额外第三方依赖：直接用 Node.js 内置 `node:crypto`（RS256 JWT）+ `fetch` 调用 BigQuery REST API（带 `X-Goog-User-Project`）查询 `gcp_billing_export_v1_*` 账单表的 `cost` 与 `UNNEST(credits)`，自动区分月度赠金与试用赠金抵扣额，并核验是否存在非赠金现金费用。
-- 侧边栏新增「赠金领航」概览卡、本机配置表单与「一键环境体检」（同时核验 `Antigravity.exe`、`node.exe`、`agy` CLI、SA 凭据与 BigQuery 账单表连通性）。
+### 3. GCP BigQuery 账单对账与 `hooks.json` 防扣卡护栏
+- **零依赖纯 Node BigQuery 对账**：用 Node 内置 `node:crypto`（RS256 JWT）+ `fetch` 直连 BigQuery REST API 查询 `gcp_billing_export_v1_*` 的 `cost` 与 `UNNEST(credits)`，分开统计每月赠金池与 90 天试用赠金池余量、计算建议日均燃尽速率，并在检测到非赠金净现金支出时触发红警。
+- **`PreInvocation` 防呆拦截**：处于 L2 Vertex 赠金模式时仅放行 Google 原生 Gemini 模型（`gemini-*`），**硬拦截 Claude / GPT 等第三方模型**以防不走试用赠金而直接扣卡；Ultra 进入低额度区提供去重预警；BYOK 模式下自动静默不误报。
+- **`Stop` 归零自动接管**：可选开启 Ultra 额度归零并在任务到达安全空闲断点（`fullyIdle`）且赠金高于安全垫时，自动通知并切入 Vertex 赠金。
 
-### 4. 官方 `hooks.json` 防误扣卡拦截与归零接管
-- **`PreInvocation` 防呆拦截**：处于 Vertex AI 赠金模式时，仅放行 Google 原生 Gemini 模型（`gemini-*`），**直接阻断 Claude / GPT 等第三方模型调用**（避免第三方模型不走 GCP 试用赠金而直接扣信用卡）；Ultra 模式进入低额度区提供去重预警。
-- **`Stop` 归零自动接管**：开启自动切换且 Ultra 额度归零、任务到达安全空闲断点（`fullyIdle`）、且赠金高于安全垫时，自动发送系统通知并触发脱离式切换至 Vertex AI。
+### 4. 工作台交互、宿主性能增强与 5 级思考正文实时中译
+- **宿主性能与长会话增强（全独立开关，即时生效）**：离屏/流式动画休眠、大图异步解码、Tailwind 样式索引重排、长代码块吸顶头与手动折叠、4 模式提问导航（右侧时间轴 / 左侧大纲弹窗 / 双侧 / 关闭）、`Alt+↑/↓` 轮次跳转、Windows 中键平滑滚动、底部空洞修复，以及对话流右键菜单（`/btw`、`/plan`、思考中译开关，`Shift+右键` 直通原生）。
+- **非破坏性思考正文实时中译（默认关闭）**：
+  - 仅挂载在展开后的思考正文节点，不改写 React DOM、不触碰侧栏标题与工具步骤，自动保护代码块与 `file://#L` 跳链；支持 **纯中文 / 双语对照 / 仅原文** 3 种视图。
+  - **省额度翻译时机档位**：默认 **`仅译已结束思考`**（跳过流式生成中的思维链，防止刚译出就自动折叠白烧额度）；侧栏设置可按需手动切换 **`强追流式思考`**。
+  - **5 级自动降级翻译链**：`1. AGY 3P 闲置额度 (Claude Sonnet Low，强制剥离 ADC 绝不碰 Vertex 赠金)` → `2. OpenAI API（仅用于思考中译，与主对话 Gemini API 无关）` → `3. Gemini CLI` → `4. 本机 Strata` → `5. Free 机翻`，带熔断冷却与本地缓存。
+- **跨插件联动独立本地模型管理器**：仅保留轻量 `alter_strata_bridge.mjs`，通过本机共享配置与独立配对插件 [sxczzl2008/agy-local-model](https://github.com/sxczzl2008/agy-local-model) 联动启停本机 Strata GGUF 模型与释放显存，零嵌套代码。
 
-## 隐私与安全边界
+---
 
-- 仓库中**不包含任何个人 GCP 项目 ID、结算账号、服务账号路径、私钥或真实余额**。
-- 所有个人配置仅保存在本机 `%USERPROFILE%\.gemini\config\agy-capsule\quota-pilot-config.json`，通过侧边栏「设置」页可视化填写。
-- 仅修改外部插件目录与快捷方式回环调试参数（限 `127.0.0.1`），不改动 `Antigravity.exe` 或 `app.asar` 本体。
+## 隐私、密钥隔离与禁止推送同步限制
 
-## 安装与跟随上游更新（Windows）
+本插件在**存储架构、部署脚本、单元测试与 Git 钩子**四层明确限制，确保已存入的个人 API 密钥与私密配置**绝不被同步、打包或推送到任何公开仓库**：
+
+1. **物理目录隔离**：所有个人密钥与私密配置严格保存在插件与 Git 仓库之外的本机用户目录 `%USERPROFILE%\.gemini\config\agy-capsule\`：
+   - `gemini-byok-vault.json`（个人 Gemini API 密钥，经 Windows DPAPI `CurrentUser` 加密）
+   - `quota-pilot-config.json`（个人 GCP 项目 ID、结算账号、服务账号 JSON 路径与赠金基线）
+   - `alter-workbench-config.json`（工作台开关与思考中译配置）
+2. **`.gitignore` 与部署脚本硬排除**：`.gitignore` 与 `scripts/sync-alter.ps1` 的 `robocopy` 规则显式屏蔽所有 `gemini-byok-vault.json`、`quota-pilot-config.json`、`alter-workbench-config.json`、`.env`、`*.key`、`*.pem` 与凭据 JSON，禁止随更新或部署同步。
+3. **自动隐私守卫单测（`test/privacy-guard.test.mjs`）**：每次运行全量测试与部署脚本都会自动执行 [scripts/check-privacy.mjs](./scripts/check-privacy.mjs)，扫描仓库中是否存在真实 API Key（`AIza...` / `sk-...`）、DPAPI 密文、私钥块或个人凭据文件，并校验所有默认存储路径均落在仓库目录之外。
+4. **Git `pre-push` 推送拦截钩子**：运行一次 `.\scripts\install-git-hooks.ps1` 即可在本机 `.git/hooks/pre-push` 启用推送前自动扫描，拦截任何包含个人 API 密钥、DPAPI 保险箱或私密配置的提交推送到 GitHub。
+
+---
+
+## 安装、启用防泄露钩子与跟随上游更新（Windows）
 
 ```powershell
-# 1. 部署到 %USERPROFILE%\.gemini\config\plugins\agy-capsule-alter 并补齐快捷方式回环 CDP 参数
+# 1. 运行隐私检查 + 全量单测并热部署到 %USERPROFILE%\.gemini\config\plugins\agy-capsule-alter
 .\install-alter.bat
 
-# 2. 日后跟随上游 Lumidarin/agy-capsule 更新：自动合并、跑全量测试并重新部署
+# 2. （推荐）安装本地 git pre-push 隐私拦截钩子，永久防止误推个人 API 密钥
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-git-hooks.ps1
+
+# 3. 日后跟随上游 Lumidarin/agy-capsule 更新：自动合并、跑隐私检查与全量测试并重新部署
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\sync-alter.ps1 -SyncUpstream
 ```
 
 首次部署后：
 1. 在 Antigravity 插件/自定义页面启用 `agy-capsule-alter` 及后台 Sidecar；
 2. 退出 Antigravity 并通过桌面/开始菜单快捷方式重新打开一次激活回环 CDP 端口；
-3. 在右侧 `赠金领航` 侧边栏 → **设置** 底部填入你自己的 GCP 项目 ID、BigQuery 数据集、服务账号 JSON 本机路径与赠金基线，点击 **保存并测试 BigQuery** 即可。
+3. 按需分别在对应面板填入你的本机配置：
+   - **右侧 `赠金领航` → 设置**：填入 GCP 项目 ID、BigQuery 数据集、服务账号 JSON 本机路径与赠金基线；
+   - **右侧独立面板 `Gemini API 密钥`（`/byok`）**：加密存入你的个人 Google AI Studio Key 并随时一键三态切换。
 
 ## 开源许可与致谢
 
