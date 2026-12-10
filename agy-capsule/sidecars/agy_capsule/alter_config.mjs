@@ -6,6 +6,8 @@ export const ALTER_DATA_DIR = join(homedir(), '.gemini', 'config', 'agy-capsule'
 export const DEFAULT_ALTER_CONFIG_PATH = join(ALTER_DATA_DIR, 'alter-workbench-config.json');
 
 export const NAV_MODES = Object.freeze(['timeline', 'outline', 'both', 'off']);
+export const THINKING_DISPLAY_MODES = Object.freeze(['immersive', 'bilingual', 'original']);
+export const THINKING_CASCADE_ORDER = Object.freeze(['openai', 'gemini-cli', 'strata', 'free']);
 
 export const DEFAULT_ALTER_CONFIG = Object.freeze({
   hostPerfEnabled: true,
@@ -19,6 +21,16 @@ export const DEFAULT_ALTER_CONFIG = Object.freeze({
   scrollFloorHealEnabled: true,
   overlayScrollbarClipEnabled: true,
   contextMenuEnabled: true,
+  // Slice 2: Non-destructive thinking body translation (default OFF; pure Chinese default view)
+  thinkingTranslateEnabled: false,
+  thinkingDisplayMode: 'immersive',
+  thinkingDebounceMs: 450,
+  thinkingOpenAiBaseUrl: '',
+  thinkingOpenAiApiKey: '',
+  thinkingOpenAiModel: 'gpt-4o-mini',
+  thinkingGeminiCliModel: 'gemini-2.5-flash-lite',
+  thinkingStrataModelKey: '',
+  thinkingStrataAutoStart: false,
 });
 
 function clampInt(value, min, max, fallback) {
@@ -27,9 +39,25 @@ function clampInt(value, min, max, fallback) {
   return Math.min(max, Math.max(min, n));
 }
 
+function cleanStr(value, fallback = '', maxLen = 512) {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
+}
+
+export function maskSecret(secret) {
+  const s = cleanStr(secret, '', 512);
+  if (!s) return '';
+  if (s.length <= 8) return '••••';
+  return `${s.slice(0, 4)}…${s.slice(-4)}`;
+}
+
 export function normalizeAlterConfig(raw = {}) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const navMode = NAV_MODES.includes(r.navMode) ? r.navMode : DEFAULT_ALTER_CONFIG.navMode;
+  const thinkingDisplayMode = THINKING_DISPLAY_MODES.includes(r.thinkingDisplayMode)
+    ? r.thinkingDisplayMode
+    : DEFAULT_ALTER_CONFIG.thinkingDisplayMode;
   return {
     hostPerfEnabled: r.hostPerfEnabled !== false,
     styleReindexEnabled: r.styleReindexEnabled !== false,
@@ -42,6 +70,25 @@ export function normalizeAlterConfig(raw = {}) {
     scrollFloorHealEnabled: r.scrollFloorHealEnabled !== false,
     overlayScrollbarClipEnabled: r.overlayScrollbarClipEnabled !== false,
     contextMenuEnabled: r.contextMenuEnabled !== false,
+    thinkingTranslateEnabled: r.thinkingTranslateEnabled === true,
+    thinkingDisplayMode,
+    thinkingDebounceMs: clampInt(r.thinkingDebounceMs, 150, 3000, DEFAULT_ALTER_CONFIG.thinkingDebounceMs),
+    thinkingOpenAiBaseUrl: cleanStr(r.thinkingOpenAiBaseUrl, DEFAULT_ALTER_CONFIG.thinkingOpenAiBaseUrl, 512),
+    thinkingOpenAiApiKey: cleanStr(r.thinkingOpenAiApiKey, DEFAULT_ALTER_CONFIG.thinkingOpenAiApiKey, 512),
+    thinkingOpenAiModel: cleanStr(r.thinkingOpenAiModel, DEFAULT_ALTER_CONFIG.thinkingOpenAiModel, 160) || DEFAULT_ALTER_CONFIG.thinkingOpenAiModel,
+    thinkingGeminiCliModel: cleanStr(r.thinkingGeminiCliModel, DEFAULT_ALTER_CONFIG.thinkingGeminiCliModel, 160) || DEFAULT_ALTER_CONFIG.thinkingGeminiCliModel,
+    thinkingStrataModelKey: cleanStr(r.thinkingStrataModelKey, DEFAULT_ALTER_CONFIG.thinkingStrataModelKey, 160),
+    thinkingStrataAutoStart: r.thinkingStrataAutoStart === true,
+  };
+}
+
+export function sanitizeAlterConfigForClient(cfg = {}) {
+  const normalized = normalizeAlterConfig(cfg);
+  const { thinkingOpenAiApiKey, ...rest } = normalized;
+  return {
+    ...rest,
+    hasOpenAiApiKey: Boolean(thinkingOpenAiApiKey),
+    openAiApiKeyMask: maskSecret(thinkingOpenAiApiKey),
   };
 }
 
@@ -69,9 +116,16 @@ export function createAlterConfigStore(configPath = DEFAULT_ALTER_CONFIG_PATH) {
   };
   const update = (patch = {}) => {
     const current = read();
+    const rawPatch = patch && typeof patch === 'object' ? { ...patch } : {};
+    if (rawPatch.clearOpenAiApiKey === true) {
+      rawPatch.thinkingOpenAiApiKey = '';
+      delete rawPatch.clearOpenAiApiKey;
+    } else if (rawPatch.thinkingOpenAiApiKey === undefined) {
+      rawPatch.thinkingOpenAiApiKey = current.thinkingOpenAiApiKey;
+    }
     const next = normalizeAlterConfig({
       ...current,
-      ...(patch && typeof patch === 'object' ? patch : {}),
+      ...rawPatch,
     });
     atomicWriteJson(configPath, next);
     cached = next;

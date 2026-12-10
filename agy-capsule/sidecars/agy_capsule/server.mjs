@@ -29,7 +29,9 @@ import { classifyQuotaFailure, createQuotaScheduler } from './quota_scheduler.mj
 import { createQuotaExporter } from './quota_export.mjs';
 import { createSshCdpBridge } from './ssh_cdp_bridge.mjs';
 import { createQuotaPilotBackend } from './quota_pilot_backend.mjs';
-import { createAlterConfigStore } from './alter_config.mjs';
+import { createAlterConfigStore, sanitizeAlterConfigForClient } from './alter_config.mjs';
+import { createAlterStrataBridge } from './alter_strata_bridge.mjs';
+import { createAlterTranslateBackend } from './alter_translate_backend.mjs';
 
 const SIDECAR_STARTED_AT = Date.now();
 const LAUNCH_WARMUP_GRACE_MS = 1800;
@@ -37,22 +39,32 @@ const settingsStore = createSettingsStore();
 const quotaExporter = createQuotaExporter();
 const quotaPilot = createQuotaPilotBackend({ onChange: () => { void deckInjector?.tick?.(); } });
 const alterConfigStore = createAlterConfigStore();
+const alterStrataBridge = createAlterStrataBridge();
+const alterTranslate = createAlterTranslateBackend({
+  getConfig: () => alterConfigStore.read(),
+  strataBridge: alterStrataBridge,
+});
 function readAlterConfigForDeck() {
-  const config = alterConfigStore.read();
+  const config = sanitizeAlterConfigForClient(alterConfigStore.read());
   return { config, sig: JSON.stringify(config) };
 }
 function handleAlterConfigUpdate(patch = {}) {
   const config = alterConfigStore.update(patch);
+  alterTranslate.resetCooldowns();
   if ((patch?.navMode === 'timeline' || patch?.navMode === 'both') && settingsStore.read().showTimeline === false) {
     settingsStore.update({ showTimeline: true });
   }
   void deckInjector?.tick?.();
-  return config;
+  return sanitizeAlterConfigForClient(config);
 }
 function handleAlterAction(action) {
   if (!action || typeof action !== 'object') return;
   if (action.type === 'setNavMode' && typeof action.navMode === 'string') {
     handleAlterConfigUpdate({ navMode: action.navMode });
+  } else if (action.type === 'setThinkingTranslate') {
+    handleAlterConfigUpdate({ thinkingTranslateEnabled: action.enabled === true });
+  } else if (action.type === 'setThinkingDisplayMode' && typeof action.mode === 'string') {
+    handleAlterConfigUpdate({ thinkingDisplayMode: action.mode });
   }
 }
 const bubbleColorStore = createBubbleColorStore();
@@ -865,7 +877,9 @@ export async function startPanel(loadSdk = () => import('sidecar_sdk'), env = pr
       availableModels: deckInjector?.models?.(conversationId) ?? [],
       quotaPilot: quotaPilot.getState(),
       quotaPilotConfig: quotaPilot.getConfig(),
-      alterConfig: alterConfigStore.read(),
+      alterConfig: sanitizeAlterConfigForClient(alterConfigStore.read()),
+      alterTranslateStatus: alterTranslate.getStatus(),
+      alterStrata: alterStrataBridge.getCachedSummary(),
     };
   }, 'POST');
   app.api('/api/quota/refresh', () => {
@@ -921,8 +935,41 @@ export async function startPanel(loadSdk = () => import('sidecar_sdk'), env = pr
     ...await quotaPilot.handleAction(data),
     state: quotaPilot.getState(),
   }), 'POST');
-  app.api('/api/alter/state', () => ({ ok: true, config: alterConfigStore.read() }), 'POST');
-  app.api('/api/alter/config', (data) => ({ ok: true, config: handleAlterConfigUpdate(data) }), 'POST');
+  app.api('/api/alter/state', () => ({
+    ok: true,
+    config: sanitizeAlterConfigForClient(alterConfigStore.read()),
+    translateStatus: alterTranslate.getStatus(),
+    strata: alterStrataBridge.getCachedSummary(),
+  }), 'POST');
+  app.api('/api/alter/config', (data) => ({
+    ok: true,
+    config: handleAlterConfigUpdate(data),
+    translateStatus: alterTranslate.getStatus(),
+  }), 'POST');
+  app.api('/api/alter/translate-test', async (data) => alterTranslate.testPipeline(data?.sample), 'POST');
+  app.api('/api/alter/translate-cache-clear', () => alterTranslate.clearCache(), 'POST');
+  app.api('/api/alter/strata-status', async (data) => ({
+    ok: true,
+    strata: await alterStrataBridge.getSummary({ force: data?.force === true }),
+  }), 'POST');
+  app.api('/api/alter/strata-action', async (data) => {
+    try {
+      const action = String(data?.action || '');
+      if (action === 'start') {
+        const strata = await alterStrataBridge.startModel(data?.modelKey || null);
+        alterTranslate.resetCooldowns();
+        return { ok: true, strata, translateStatus: alterTranslate.getStatus(), notice: strata.operation?.message || '已启动本地 Strata' };
+      }
+      if (action === 'stop') {
+        const strata = await alterStrataBridge.stopModel(data?.modelKey || null);
+        return { ok: true, strata, translateStatus: alterTranslate.getStatus(), notice: strata.operation?.message || '已停止本地 Strata 并释放显存' };
+      }
+      const strata = await alterStrataBridge.getSummary({ force: true });
+      return { ok: true, strata, translateStatus: alterTranslate.getStatus(), notice: '已刷新 Strata 状态' };
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err), strata: await alterStrataBridge.getSummary({ force: true }).catch(() => null) };
+    }
+  }, 'POST');
   const ready = app.run();
   installAsyncHostRoutes(app);
   await ready;
@@ -957,6 +1004,7 @@ if (isMain && (process.env.ANTIGRAVITY_LS_ADDRESS || process.env.ANTIGRAVITY_SID
     onPilotAction: action => { void quotaPilot.handleAction(action); },
     readAlterConfig: readAlterConfigForDeck,
     onAlterAction: handleAlterAction,
+    onAlterBridge: (payload, pushEvent) => alterTranslate.handleBridgePayload(payload, pushEvent),
   });
   quotaPilot.start();
   // Pre-warm launch panel / usage / quota caches immediately on sidecar startup
@@ -1016,6 +1064,7 @@ if (isMain && (process.env.ANTIGRAVITY_LS_ADDRESS || process.env.ANTIGRAVITY_SID
     if (sidebarIdleTimer) { clearTimeout(sidebarIdleTimer); sidebarIdleTimer = null; }
     quotaScheduler.dispose();
     quotaPilot.dispose();
+    alterTranslate.dispose();
     clearInterval(petTimer);
     desktopPet?.stop();
     console.log('[agy-capsule] restarting/stopping:', reason);

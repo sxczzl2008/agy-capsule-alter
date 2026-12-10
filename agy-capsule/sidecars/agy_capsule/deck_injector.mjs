@@ -24,6 +24,7 @@ import { QUOTA_PILOT_CSS, QUOTA_PILOT_HTML, bindQuotaPilotUi, renderQuotaPilotUi
 import { ALTER_HOST_PERF_CSS, createAlterHostPerfRuntime } from './alter_host_perf.mjs';
 import { ALTER_WORKBENCH_CSS, createAlterWorkbenchRuntime } from './alter_workbench.mjs';
 import { ALTER_CONTEXT_MENU_CSS, createAlterContextMenuRuntime } from './alter_context_menu.mjs';
+import { ALTER_THINKING_OVERLAY_CSS, createAlterThinkingOverlayRuntime } from './alter_thinking_overlay.mjs';
 
 const { escapeHtml, appearance, cacheView, contextBreakdown, quotaView, quotaStaleNote, makeRingSvg } = createPresentation();
 
@@ -2705,9 +2706,11 @@ function installRuntime(owner, hash) {
   const inputPet = createInputPetRuntime(INPUT_PET_CSS, PET_SPRITE_SVG);
   const alterHostPerf = createAlterHostPerfRuntime(ALTER_HOST_PERF_CSS);
   const alterWorkbench = createAlterWorkbenchRuntime(ALTER_WORKBENCH_CSS, { onAction: dispatchAlterAction });
+  const alterThinkingOverlay = createAlterThinkingOverlayRuntime(ALTER_THINKING_OVERLAY_CSS);
   const alterContextMenu = createAlterContextMenuRuntime(ALTER_CONTEXT_MENU_CSS, {
     foldHistoricalSteps: () => alterWorkbench.foldHistoricalSteps(),
     getNavMode: () => alterConfigState.config?.navMode || 'timeline',
+    getThinkingTranslate: () => alterConfigState.config?.thinkingTranslateEnabled === true,
     onAction: dispatchAlterAction,
   });
   const children = new Map();
@@ -2850,7 +2853,7 @@ function installRuntime(owner, hash) {
     if (render) { try { launchPanel.sync(detected); } catch {} }
     if (render) { try { bgWallpaper.sync(); } catch {} }
     if (render) { try { inputPet.sync(primaryEntry); } catch {} }
-    if (render) { try { alterHostPerf.sync(); } catch {} try { alterWorkbench.sync(); } catch {} }
+    if (render) { try { alterHostPerf.sync(); } catch {} try { alterWorkbench.sync(); } catch {} try { alterThinkingOverlay.sync(); } catch {} }
     return { primaryEntry, panes: [...mainHosts.values()], ids, sideIds, hasKnownChildAnchor: [...anchors.keys()].some(el => el.matches('[data-testid="subagent-tab-composer"], [data-testid="side-question-tab-composer"]')) };
   };
   const readPaneMeta = entry => {
@@ -3012,6 +3015,12 @@ function installRuntime(owner, hash) {
       try { alterHostPerf.applyConfig(cfgObj); } catch {}
       try { alterWorkbench.applyConfig(cfgObj); } catch {}
       try { alterContextMenu.applyConfig(cfgObj); } catch {}
+      try { alterThinkingOverlay.applyConfig(cfgObj); } catch {}
+      return true;
+    },
+    onAlterBridgeEvent(ev, caller) {
+      if (caller !== owner || disposed) return false;
+      try { alterThinkingOverlay.onBridgeEvent(ev); } catch {}
       return true;
     },
     readCloudTelemetry(caller, path, convId) {
@@ -3068,6 +3077,7 @@ function installRuntime(owner, hash) {
       launchPanel.dispose();
       bgWallpaper.dispose();
       inputPet.dispose();
+      alterThinkingOverlay.dispose();
       alterContextMenu.dispose();
       alterWorkbench.dispose();
       alterHostPerf.dispose();
@@ -3086,8 +3096,8 @@ function installRuntime(owner, hash) {
 }
 
 export function buildRuntimeBundle(owner = INSTANCE_TS, readBilling) {
-  const functions = [toView, createUsagePresentation, findMainFooters, findFooterLeft, conversationIdOf, readCompactionEstimate, findSubagentAnchors, resolveInheritedLabel, readPickerState, readAgentState, renderAgentEntry, createMotionThemes, motionThemes, createUpstreamEffort, effortEffects, mountEffortBar, mountOrchestratorSwitch, createBubbleColorRuntime, createTimelineRuntime, createLaunchPanelRuntime, createBgWallpaperRuntime, createInputPetRuntime, createAlterHostPerfRuntime, createAlterWorkbenchRuntime, createAlterContextMenuRuntime, bindQuotaPilotUi, renderQuotaPilotUi, syncModelPicker, readCloudTrajectory, classifyQuotaFailure, createQuotaScheduler, createQuotaSnapshot, readComposerQuota, pageMount, installRuntime].map(fn => fn.toString()).join('\n');
-  const effortBar = `const EFFORT_BAR_CSS=${JSON.stringify(EFFORT_BAR_CSS)};const AGENT_ENTRY_CSS=${JSON.stringify(AGENT_ENTRY_CSS)};const BUBBLE_COLOR_CSS=${JSON.stringify(BUBBLE_COLOR_CSS)};const BUBBLE_COLOR_PRESETS=${JSON.stringify(BUBBLE_COLOR_PRESETS)};const TIMELINE_CSS=${JSON.stringify(TIMELINE_CSS)};const LAUNCH_PANEL_CSS=${JSON.stringify(LAUNCH_PANEL_CSS)};const BG_WALLPAPER_CSS=${JSON.stringify(BG_WALLPAPER_CSS)};const INPUT_PET_CSS=${JSON.stringify(INPUT_PET_CSS)};const PET_SPRITE_SVG=${JSON.stringify(PET_SPRITE_SVG)};const QUOTA_PILOT_CSS=${JSON.stringify(QUOTA_PILOT_CSS)};const QUOTA_PILOT_HTML=${JSON.stringify(QUOTA_PILOT_HTML)};const ALTER_HOST_PERF_CSS=${JSON.stringify(ALTER_HOST_PERF_CSS)};const ALTER_WORKBENCH_CSS=${JSON.stringify(ALTER_WORKBENCH_CSS)};const ALTER_CONTEXT_MENU_CSS=${JSON.stringify(ALTER_CONTEXT_MENU_CSS)};`;
+  const functions = [toView, createUsagePresentation, findMainFooters, findFooterLeft, conversationIdOf, readCompactionEstimate, findSubagentAnchors, resolveInheritedLabel, readPickerState, readAgentState, renderAgentEntry, createMotionThemes, motionThemes, createUpstreamEffort, effortEffects, mountEffortBar, mountOrchestratorSwitch, createBubbleColorRuntime, createTimelineRuntime, createLaunchPanelRuntime, createBgWallpaperRuntime, createInputPetRuntime, createAlterHostPerfRuntime, createAlterWorkbenchRuntime, createAlterContextMenuRuntime, createAlterThinkingOverlayRuntime, bindQuotaPilotUi, renderQuotaPilotUi, syncModelPicker, readCloudTrajectory, classifyQuotaFailure, createQuotaScheduler, createQuotaSnapshot, readComposerQuota, pageMount, installRuntime].map(fn => fn.toString()).join('\n');
+  const effortBar = `const EFFORT_BAR_CSS=${JSON.stringify(EFFORT_BAR_CSS)};const AGENT_ENTRY_CSS=${JSON.stringify(AGENT_ENTRY_CSS)};const BUBBLE_COLOR_CSS=${JSON.stringify(BUBBLE_COLOR_CSS)};const BUBBLE_COLOR_PRESETS=${JSON.stringify(BUBBLE_COLOR_PRESETS)};const TIMELINE_CSS=${JSON.stringify(TIMELINE_CSS)};const LAUNCH_PANEL_CSS=${JSON.stringify(LAUNCH_PANEL_CSS)};const BG_WALLPAPER_CSS=${JSON.stringify(BG_WALLPAPER_CSS)};const INPUT_PET_CSS=${JSON.stringify(INPUT_PET_CSS)};const PET_SPRITE_SVG=${JSON.stringify(PET_SPRITE_SVG)};const QUOTA_PILOT_CSS=${JSON.stringify(QUOTA_PILOT_CSS)};const QUOTA_PILOT_HTML=${JSON.stringify(QUOTA_PILOT_HTML)};const ALTER_HOST_PERF_CSS=${JSON.stringify(ALTER_HOST_PERF_CSS)};const ALTER_WORKBENCH_CSS=${JSON.stringify(ALTER_WORKBENCH_CSS)};const ALTER_CONTEXT_MENU_CSS=${JSON.stringify(ALTER_CONTEXT_MENU_CSS)};const ALTER_THINKING_OVERLAY_CSS=${JSON.stringify(ALTER_THINKING_OVERLAY_CSS)};`;
   const source = getPresentationScript() + '\n' + effortBar + '\nconst readBillingMode=' + (readBilling?.toString() || 'null') + ';\n' + functions;
   const hash = createHash('sha256').update(source).digest('hex').slice(0, 16);
   const code = `(()=>{const INSTANCE_TS=${Number(owner)};if(globalThis.__agyCapsuleDeck?.owner>INSTANCE_TS)return 'superseded';${source}\nconst {escapeHtml,appearance,cacheView,contextBreakdown,quotaView,quotaStaleNote,makeRingSvg}=globalThis.__agyCapsulePresentation;\nreturn installRuntime(INSTANCE_TS,${JSON.stringify(hash)});})()`;
@@ -3231,6 +3241,13 @@ export function startDeckInjector(inspect, options = {}) {
         } else if (message.method === 'Runtime.executionContextsCleared' ||
                    (message.method === 'Runtime.executionContextDestroyed' && message.params.executionContextUniqueId === entry.context)) {
           entry.context = null;
+        } else if (message.method === 'Runtime.bindingCalled' && message.params?.name === '__agyAlterBridge') {
+          const boundCtx = entry.context;
+          const pushEvent = (ev) => {
+            if (stopped || entry.closed || !boundCtx || boundCtx !== entry.context) return;
+            void evaluate(entry, boundCtx, `globalThis.__agyCapsuleDeck?.onAlterBridgeEvent(${JSON.stringify(ev)},${owner})`);
+          };
+          try { options.onAlterBridge?.(message.params.payload, pushEvent); } catch {}
         }
         const callback = entry.pending.get(message.id);
         if (callback) { entry.pending.delete(message.id); callback(message); }
@@ -3244,6 +3261,7 @@ export function startDeckInjector(inspect, options = {}) {
       retire(entry, target.id);
       throw new Error('could not identify composer document');
     }
+    await command(entry, 'Runtime.addBinding', { name: '__agyAlterBridge' });
     return entry;
   };
   const command = (entry, method, params) => new Promise(resolve => {

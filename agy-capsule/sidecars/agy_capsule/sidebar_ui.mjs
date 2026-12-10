@@ -8,7 +8,7 @@ import { BUBBLE_COLOR_PRESETS } from './bubble_colors.mjs';
 import { QUOTA_PILOT_SIDEBAR_CSS, QUOTA_PILOT_SIDEBAR_STATS_HTML, QUOTA_PILOT_SIDEBAR_SETTINGS_HTML, QUOTA_PILOT_SIDEBAR_SCRIPT } from './quota_pilot_sidebar.mjs';
 import { ALTER_SIDEBAR_CSS, ALTER_SIDEBAR_SETTINGS_HTML, ALTER_SIDEBAR_SCRIPT } from './alter_sidebar.mjs';
 
-export const PANEL_VERSION = 187;
+export const PANEL_VERSION = 188;
 const presentation = createPresentation();
 
 const PV_SVG = {
@@ -4417,7 +4417,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
         refreshFailures = 0;
         lastData = d;
         window.__agyQuotaPilotSync?.(d.quotaPilot, d.quotaPilotConfig);
-        window.__agyAlterSync?.(d.alterConfig);
+        window.__agyAlterSync?.(d.alterConfig, d.alterTranslateStatus, d.alterStrata);
         const footerCode = ['missing', 'unreachable'].includes(lastData?.deckCdp) ? 'F1'
           : ({ unverified: 'F2', 'inject-failed': 'F4', 'no-anchor': 'F3' }[d.deckCdp] || '');
         const code = ['S3', 'S4'].includes(d.health?.code) ? d.health.code : footerCode;

@@ -144,6 +144,7 @@ export function createAlterContextMenuRuntime(cssText, hooks = {}) {
     'grill-me': 'M2 3h8v6H5l-2 2V9H2zM10 6h4v6h-1v2l-2-2H7v-1',
     fold: 'M3 5h10M5 9h6M7 13h2',
     nav: 'M2 4h5v8H2zM9 4h5v8H9z',
+    translate: 'M2 4h6M5 2v2m-2 0c.5 2.5 2 4.5 4 5.5m-1-5.5c-.5 2-2 4-4 5.5M9 13l2.2-6 2.3 6m-3.8-2h3.1',
   };
 
   let enabled = false;
@@ -483,6 +484,13 @@ export function createAlterContextMenuRuntime(cssText, hooks = {}) {
       showToast(next === 'outline' ? '已切换为左侧大纲弹窗' : '已切换为右侧时间轴');
       return { ok: true, navMode: next };
     }
+    if (id === 'toggle-thinking-translate') {
+      const cur = typeof hooks.getThinkingTranslate === 'function' ? hooks.getThinkingTranslate() === true : false;
+      const next = !cur;
+      safe(() => hooks.onAction?.({ type: 'setThinkingTranslate', enabled: next }));
+      showToast(next ? '已开启思考正文实时中译' : '已关闭思考正文实时中译');
+      return { ok: true, thinkingTranslateEnabled: next };
+    }
     return void triggerSlashCommand('/' + id, id === 'compact' ? '' : sel);
   };
 
@@ -537,6 +545,14 @@ export function createAlterContextMenuRuntime(cssText, hooks = {}) {
             { id: 'fold-steps', label: '收起历史步骤', icon: 'fold' },
             ...(typeof hooks.getNavMode === 'function'
               ? [{ id: 'toggle-nav', label: hooks.getNavMode() === 'outline' ? '切换为右侧时间轴' : '切换为左侧大纲弹窗', icon: 'nav' }]
+              : []),
+            ...(typeof hooks.getThinkingTranslate === 'function'
+              ? [{
+                  id: 'toggle-thinking-translate',
+                  label: hooks.getThinkingTranslate() ? '关闭思考中译' : '开启思考中译',
+                  kbd: hooks.getThinkingTranslate() ? '已开' : '已关',
+                  icon: 'translate',
+                }]
               : []),
           ]
         : []),
