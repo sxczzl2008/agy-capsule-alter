@@ -2,13 +2,22 @@
 
 export const QUOTA_PILOT_CSS = `
   .dk-pill-pilot { gap: 4px; font-weight: 500; }
+  .dk-grp[data-el="grpPilot"][data-pilot-mode="ultra"] .dk-pill-pilot {
+    color: #2563eb;
+    background: color-mix(in srgb, #2563eb 11%, transparent);
+    border-color: color-mix(in srgb, #2563eb 30%, transparent);
+  }
+  .dk-grp[data-el="grpPilot"][data-pilot-mode="ultra"] .dk-pilot-detail {
+    color: #0d9488;
+    font-weight: 600;
+  }
   .dk-grp[data-el="grpPilot"][data-pilot-mode="vertex"] .dk-pill-pilot {
-    color: #2dd4bf;
+    color: #0d9488;
     background: color-mix(in srgb, #14b8a6 13%, transparent);
     border-color: color-mix(in srgb, #14b8a6 34%, transparent);
   }
   .dk-grp[data-el="grpPilot"][data-pilot-mode="byok"] .dk-pill-pilot {
-    color: #f59e0b;
+    color: #d97706;
     background: color-mix(in srgb, #f59e0b 14%, transparent);
     border-color: color-mix(in srgb, #f59e0b 38%, transparent);
   }
@@ -27,17 +36,35 @@ export const QUOTA_PILOT_CSS = `
   #deck-metrics-strip.dk-hide-pilot-detail .dk-pilot-detail { display: none; }
   .dk-pilot-pop { width: 296px; max-width: min(320px, var(--dk-pop-max-width, 320px)); font-variant-numeric: tabular-nums; }
   .dk-pilot-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-  .dk-pilot-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, #388bfd 16%, transparent); color: #60a5fa; }
-  .dk-pilot-badge[data-mode="vertex"] { background: color-mix(in srgb, #14b8a6 18%, transparent); color: #2dd4bf; }
-  .dk-pilot-badge[data-mode="byok"] { background: color-mix(in srgb, #f59e0b 18%, transparent); color: #f59e0b; }
+  .dk-pilot-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, #2563eb 15%, transparent); color: #2563eb; }
+  .dk-pilot-badge[data-mode="vertex"] { background: color-mix(in srgb, #0d9488 16%, transparent); color: #0d9488; }
+  .dk-pilot-badge[data-mode="byok"] { background: color-mix(in srgb, #d97706 16%, transparent); color: #d97706; }
   .dk-pilot-refresh { border: 0; background: transparent; color: inherit; opacity: .72; cursor: pointer; font: inherit; font-size: 11px; padding: 2px 6px; border-radius: 5px; }
   .dk-pilot-refresh:hover { opacity: 1; background: color-mix(in srgb, currentColor 10%, transparent); }
   .dk-pilot-sec { padding: 6px 0; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+  .dk-pilot-pool { position: relative; padding: 6px 7px 6px 10px; margin: 5px 0 0; border-radius: 7px; border: 1px solid color-mix(in srgb, currentColor 11%, transparent); background: color-mix(in srgb, currentColor 2.5%, transparent); }
+  .dk-pilot-pool::before { content: ""; position: absolute; left: 0; top: 4px; bottom: 4px; width: 3px; border-radius: 3px; background: #2563eb; }
+  .dk-pilot-pool[data-route="monthly"]::before { background: linear-gradient(180deg, #0d9488, #d97706); }
+  .dk-pilot-pool[data-route="vertex"]::before { background: #0d9488; }
+  .dk-pilot-pool[data-route="byok"]::before { background: #d97706; }
+  .dk-pilot-pool[data-usable="true"][data-route="ultra"] { border-color: color-mix(in srgb, #2563eb 38%, transparent); background: color-mix(in srgb, #2563eb 6%, transparent); }
+  .dk-pilot-pool[data-usable="true"][data-route="monthly"] { border-color: color-mix(in srgb, #0d9488 38%, transparent); background: color-mix(in srgb, #0d9488 5.5%, transparent); }
+  .dk-pilot-pool[data-usable="true"][data-route="vertex"] { border-color: color-mix(in srgb, #0d9488 40%, transparent); background: color-mix(in srgb, #0d9488 6%, transparent); }
+  .dk-pilot-pool[data-usable="true"][data-route="byok"] { border-color: color-mix(in srgb, #d97706 42%, transparent); background: color-mix(in srgb, #f59e0b 6.5%, transparent); }
+  .dk-pilot-pool[data-usable="false"] { opacity: .82; }
+  .dk-pilot-name { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+  .dk-pilot-tag { font-size: 9.5px; font-weight: 600; padding: 1px 5px; border-radius: 999px; white-space: nowrap; line-height: 1.35; }
+  .dk-pilot-tag[data-route="ultra"] { background: color-mix(in srgb, #2563eb 14%, transparent); color: #2563eb; }
+  .dk-pilot-tag[data-route="monthly"] { background: linear-gradient(90deg, color-mix(in srgb, #0d9488 18%, transparent), color-mix(in srgb, #d97706 18%, transparent)); color: #0f766e; border: 1px solid color-mix(in srgb, #0d9488 26%, transparent); }
+  .dk-pilot-tag[data-route="vertex"] { background: color-mix(in srgb, #0d9488 15%, transparent); color: #0d9488; }
+  .dk-pilot-tag[data-route="byok"] { background: color-mix(in srgb, #d97706 16%, transparent); color: #d97706; }
   .dk-pilot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; line-height: 1.45; }
-  .dk-pilot-muted { opacity: .66; font-size: 10.5px; }
+  .dk-pilot-muted { opacity: .68; font-size: 10.5px; }
   .dk-pilot-bar { height: 5px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, currentColor 12%, transparent); margin: 4px 0; }
-  .dk-pilot-bar > i { display: block; height: 100%; border-radius: 999px; background: #14b8a6; transition: width .2s ease; }
-  .dk-pilot-bar[data-pool="monthly"] > i { background: #388bfd; }
+  .dk-pilot-bar > i { display: block; height: 100%; border-radius: 999px; background: #0d9488; transition: width .2s ease; }
+  .dk-pilot-bar[data-pool="sub"] > i { background: #2563eb; }
+  .dk-pilot-bar[data-pool="monthly"] > i { background: linear-gradient(90deg, #0d9488, #f59e0b); }
+  .dk-pilot-bar[data-pool="trial"] > i { background: #0d9488; }
   .dk-pilot-bar[data-pool="prepay"] > i { background: #f59e0b; }
   .dk-pilot-bar[data-alert="true"] > i { background: #ef4444; }
   .dk-pilot-alert { margin-top: 6px; padding: 5px 7px; border-radius: 6px; font-size: 11px; line-height: 1.35; background: color-mix(in srgb, #ef4444 14%, transparent); color: #fca5a5; border: 1px solid color-mix(in srgb, #ef4444 35%, transparent); }
@@ -68,36 +95,37 @@ export const QUOTA_PILOT_HTML = `
       <div class="dk-grp" data-el="grpPilot" data-pilot-mode="ultra" data-pilot-tone="normal" hidden>
         <button type="button" class="dk-pill dk-pill-pilot" aria-expanded="false">
           <svg class="dk-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-          <span class="dk-val" data-pilot="pillLabel">Ultra</span>
+          <span class="dk-val" data-pilot="pillLabel">订阅</span>
           <span class="dk-pilot-detail" data-pilot="pillDetail"></span>
-          <span class="dk-pilot-dot" data-pilot="ultraReadyDot" title="Ultra 已回满" hidden></span>
+          <span class="dk-pilot-dot" data-pilot="ultraReadyDot" title="订阅额度已回满" hidden></span>
         </button>
         <div class="dk-pop dk-pilot-pop" data-el="pilotPop">
           <div class="dk-panel-content">
             <div class="dk-pilot-head">
-              <span class="dk-pilot-badge" data-pilot="modeBadge" data-mode="ultra">L1 Ultra 订阅</span>
+              <span class="dk-pilot-badge" data-pilot="modeBadge" data-mode="ultra">L1 Google 订阅方案</span>
               <button type="button" class="dk-pilot-refresh" data-pilot="refreshBtn">刷新</button>
             </div>
-            <div class="dk-pilot-sec">
-              <div class="dk-pilot-row"><span>Ultra 额度</span><b data-pilot="ultraText">--</b></div>
+            <div class="dk-pilot-pool" data-pilot="subSec" data-route="ultra" data-usable="true">
+              <div class="dk-pilot-row"><span class="dk-pilot-name"><span data-pilot="subTitle">订阅额度</span><span class="dk-pilot-tag" data-route="ultra" data-pilot="subTag">仅订阅</span></span><b data-pilot="ultraText">--</b></div>
+              <div class="dk-pilot-bar" data-pool="sub" data-pilot="subBar"><i style="width:0%"></i></div>
               <div class="dk-pilot-muted" data-pilot="ultraMeta">等待额度快照…</div>
             </div>
-            <div class="dk-pilot-sec">
-              <div class="dk-pilot-row"><span>本月优先池 ($40)</span><b data-pilot="monthlyText">--</b></div>
+            <div class="dk-pilot-pool" data-pilot="monthlySec" data-route="monthly" data-usable="false">
+              <div class="dk-pilot-row"><span class="dk-pilot-name"><span>本月优先池 ($40)</span><span class="dk-pilot-tag" data-route="monthly">Vertex / API</span></span><b data-pilot="monthlyText">--</b></div>
               <div class="dk-pilot-bar" data-pool="monthly" data-pilot="monthlyBar"><i style="width:0%"></i></div>
               <div class="dk-pilot-muted" data-pilot="monthlyMeta"></div>
             </div>
-            <div class="dk-pilot-sec">
-              <div class="dk-pilot-row"><span>90天赠金池 ($300)</span><b data-pilot="trialText">--</b></div>
+            <div class="dk-pilot-pool" data-pilot="trialSec" data-route="vertex" data-usable="false">
+              <div class="dk-pilot-row"><span class="dk-pilot-name"><span>90天赠金池 ($300)</span><span class="dk-pilot-tag" data-route="vertex">仅 Vertex</span></span><b data-pilot="trialText">--</b></div>
               <div class="dk-pilot-bar" data-pool="trial" data-pilot="trialBar"><i style="width:0%"></i></div>
               <div class="dk-pilot-muted" data-pilot="trialMeta"></div>
             </div>
-            <div class="dk-pilot-sec" data-pilot="prepaySec" hidden>
-              <div class="dk-pilot-row"><span>自有预付余额 (独立)</span><b data-pilot="prepayText">--</b></div>
+            <div class="dk-pilot-pool" data-pilot="prepaySec" data-route="byok" data-usable="false" hidden>
+              <div class="dk-pilot-row"><span class="dk-pilot-name"><span>自有预付余额</span><span class="dk-pilot-tag" data-route="byok">Gemini API</span></span><b data-pilot="prepayText">--</b></div>
               <div class="dk-pilot-bar" data-pool="prepay" data-pilot="prepayBar"><i style="width:0%"></i></div>
               <div class="dk-pilot-muted" data-pilot="prepayMeta"></div>
             </div>
-            <div class="dk-pilot-sec">
+            <div class="dk-pilot-sec" style="margin-top:6px">
               <div class="dk-pilot-row"><span class="dk-pilot-muted" data-pilot="bqText">BigQuery 未配置</span><span class="dk-pilot-muted" data-pilot="guardText">防呆拦截: 开</span></div>
               <div class="dk-pilot-row" style="margin-top:3px"><span class="dk-pilot-muted" data-pilot="byokText">Gemini API 保险箱：未录入</span></div>
             </div>
@@ -112,7 +140,7 @@ export const QUOTA_PILOT_HTML = `
                 </div>
               </div>
               <div class="dk-pilot-routes">
-                <button type="button" class="dk-pilot-btn" data-pilot="btnUltra" data-target="ultra">Ultra</button>
+                <button type="button" class="dk-pilot-btn" data-pilot="btnUltra" data-target="ultra">订阅</button>
                 <button type="button" class="dk-pilot-btn" data-pilot="btnVertex" data-target="vertex">Vertex</button>
                 <button type="button" class="dk-pilot-btn" data-pilot="btnByok" data-target="byok">Gemini API</button>
               </div>
@@ -178,7 +206,8 @@ export function bindQuotaPilotUi(root) {
       root._pilotByokConfirmAt = Date.now();
       if (statusEl) {
         statusEl.dataset.err = 'false';
-        statusEl.textContent = 'Ultra / Vertex 赠金仍有余量，再点一次「Gemini API」确认切入个人 API';
+        const pShort = st?.plan?.shortName || '订阅';
+        statusEl.textContent = `${pShort} / Vertex 赠金仍有余量，再点一次「Gemini API」确认切入个人 API`;
       }
       return;
     }
@@ -212,6 +241,8 @@ export function renderQuotaPilotUi(root, state, isChild) {
   };
 
   const mode = state.activeMode === 'vertex' ? 'vertex' : state.activeMode === 'byok' ? 'byok' : 'ultra';
+  const planName = String(state.plan?.name || 'Google 订阅方案');
+  const planShort = String(state.plan?.shortName || '订阅');
   const credits = state.credits || {};
   const prepay = state.prepay || {};
   const ultra = state.ultra || {};
@@ -239,7 +270,7 @@ export function renderQuotaPilotUi(root, state, isChild) {
         ? 'Vertex'
         : mode === 'byok'
           ? 'API'
-          : (minPct !== null && minPct <= (cfg.warnThresholdPct || 20) ? `Ultra ${minPct}%` : 'Ultra');
+          : (minPct !== null && minPct <= (cfg.warnThresholdPct || 20) ? `${planShort} ${minPct}%` : planShort);
   const pillDetail = mode === 'byok'
     ? (prepay.enabled ? fmtUsd(prepay.estimatedBalanceUsd) : String(byok.activeKeyLabel || byok.activeKeyMask || 'BYOK').slice(0, 12))
     : state.configured
@@ -250,24 +281,44 @@ export function renderQuotaPilotUi(root, state, isChild) {
   setTxt(get('pillLabel'), pillLabel);
   setTxt(get('pillDetail'), pillDetail);
   const dot = get('ultraReadyDot');
-  if (dot) dot.hidden = !((mode === 'vertex' || mode === 'byok') && minPct !== null && minPct >= 95);
+  if (dot) {
+    dot.title = `${planShort} 额度已回满`;
+    dot.hidden = !((mode === 'vertex' || mode === 'byok') && minPct !== null && minPct >= 95);
+  }
 
   const badge = get('modeBadge');
   if (badge) {
     badge.dataset.mode = mode;
-    setTxt(badge, mode === 'vertex' ? 'L2 GCP Vertex 赠金' : mode === 'byok' ? 'L3 Gemini API' : 'L1 Google AI Ultra');
+    setTxt(badge, mode === 'vertex' ? 'L2 GCP Vertex 赠金' : mode === 'byok' ? 'L3 Gemini API' : `L1 ${planName}`);
   }
+
+  setTxt(get('subTitle'), `${planShort} 额度`);
+  setTxt(get('subTag'), `仅 ${planShort}`);
+  const subSec = get('subSec');
+  const monthlySec = get('monthlySec');
+  const trialSec = get('trialSec');
+  const prepaySecEl = get('prepaySec');
+  if (subSec) subSec.dataset.usable = String(mode === 'ultra');
+  if (monthlySec) monthlySec.dataset.usable = String(mode === 'vertex' || mode === 'byok');
+  if (trialSec) trialSec.dataset.usable = String(mode === 'vertex');
+  if (prepaySecEl) prepaySecEl.dataset.usable = String(mode === 'byok');
 
   if (ultra.available) {
     const p5 = ultra.gemini5hPct !== null ? `${ultra.gemini5hPct}%` : '--';
     const pw = ultra.geminiWkPct !== null ? `${ultra.geminiWkPct}%` : '--';
     setTxt(get('ultraText'), `5h ${p5} · 周 ${pw}`);
+    const subPct = Math.max(0, Math.min(100, minPct !== null ? minPct : (ultra.gemini5hPct ?? 0)));
+    const subBar = get('subBar');
+    if (subBar?.firstElementChild) subBar.firstElementChild.style.width = `${subPct}%`;
+    if (subBar) subBar.dataset.alert = String(minPct !== null && minPct <= 0);
     const r5 = fmtReset(ultra.gemini5hReset);
     const rw = fmtReset(ultra.geminiWkReset);
     const src = ultra.source === 'cli' ? 'CLI 实时探测' : '宿主实时同步';
     setTxt(get('ultraMeta'), [r5 && `5h ${r5}`, rw && `周 ${rw}`, src].filter(Boolean).join(' · '));
   } else {
     setTxt(get('ultraText'), '暂未读取');
+    const subBar = get('subBar');
+    if (subBar?.firstElementChild) subBar.firstElementChild.style.width = '0%';
     setTxt(get('ultraMeta'), '点击右上角“刷新”通过 agy CLI 获取');
   }
 
@@ -399,7 +450,7 @@ export function renderQuotaPilotUi(root, state, isChild) {
   if (btnUltra) {
     btnUltra.dataset.active = String(mode === 'ultra');
     btnUltra.disabled = switching || mode === 'ultra';
-    setTxt(btnUltra, mode === 'ultra' ? '✓ Ultra' : 'Ultra');
+    setTxt(btnUltra, mode === 'ultra' ? `✓ ${planShort}` : planShort);
   }
   if (btnVertex) {
     btnVertex.dataset.active = String(mode === 'vertex');

@@ -48,7 +48,7 @@ export function evaluateHookEvent(input = {}, {
           output: {
             injectSteps: [{
               errorMessage: {
-                userMessage: `【赠金领航已拦截】当前处于 GCP Vertex AI 赠金模式，禁止调用第三方模型「${modelName}」（第三方模型不走 $300 GCP 试用赠金，可能直接扣信用卡）。请改选 Google 原生 Gemini 模型（如 Gemini 4 Neon / Carbon / Hydrogen），或点击底栏胶囊切回 Ultra 订阅。`,
+                userMessage: `【赠金领航已拦截】当前处于 GCP Vertex AI 赠金模式，禁止调用第三方模型「${modelName}」（第三方模型不走 $300 GCP 试用赠金，可能直接扣信用卡）。请改选 Google 原生 Gemini 模型（如 Gemini 4 Neon / Carbon / Hydrogen），或点击底栏胶囊切回订阅方案。`,
               },
             }],
             terminationBehavior: 'terminate',
@@ -84,9 +84,10 @@ export function evaluateHookEvent(input = {}, {
               for (const k of keys.slice(0, keys.length - 64)) delete nextMemo.warned[k];
             }
             const label = groupKey === '3p' ? 'Claude/GPT' : 'Gemini';
+            const planShort = state?.plan?.shortName || '订阅';
             const msg = tier === 0
-              ? `[Quota Pilot] Ultra ${label} 额度已归零 (5h ${p5 ?? '--'}% / 周 ${pw ?? '--'}%)，请点击底栏胶囊切入 GCP Vertex 赠金模式。`
-              : `[Quota Pilot] Ultra ${label} 剩余额度偏低 (${minPct}%：5h ${p5 ?? '--'}% / 周 ${pw ?? '--'}%)，可随时通过底栏胶囊切入 Vertex 赠金。`;
+              ? `[Quota Pilot] ${planShort} ${label} 额度已归零 (5h ${p5 ?? '--'}% / 周 ${pw ?? '--'}%)，请点击底栏胶囊切入 GCP Vertex 赠金模式。`
+              : `[Quota Pilot] ${planShort} ${label} 剩余额度偏低 (${minPct}%：5h ${p5 ?? '--'}% / 周 ${pw ?? '--'}%)，可随时通过底栏胶囊切入 Vertex 赠金。`;
             return {
               output: {
                 injectSteps: [{
@@ -149,7 +150,7 @@ export async function runHookCli() {
   try { atomicWriteJson(HOOK_MEMO_PATH, nextMemo); } catch {}
   for (const fx of sideEffects) {
     if (fx.type === 'autoSwitchVertex') {
-      sendWindowsNotification('Ultra 额度归零 · 自动切入 Vertex 赠金', `${Math.round(fx.delayMs / 1000)} 秒后将自动无黑框重启并切入 GCP Vertex AI 模式。`);
+      sendWindowsNotification('订阅额度归零 · 自动切入 Vertex 赠金', `${Math.round(fx.delayMs / 1000)} 秒后将自动无黑框重启并切入 GCP Vertex AI 模式。`);
       launchDetachedRelaunch({ mode: 'vertex', credentialsPath: fx.credentialsPath, delayMs: fx.delayMs });
     }
   }

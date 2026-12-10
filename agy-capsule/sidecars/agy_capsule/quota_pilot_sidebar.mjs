@@ -8,8 +8,17 @@ export const QUOTA_PILOT_SIDEBAR_CSS = `
     .qp-badge[data-mode="vertex"] { background: color-mix(in srgb, #14b8a6 18%, transparent); color: #2dd4bf; }
     .qp-badge[data-mode="byok"] { background: color-mix(in srgb, #f59e0b 18%, transparent); color: #f59e0b; }
     .qp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px; margin-bottom: 8px; }
-    .qp-box { padding: 8px 9px; border-radius: 7px; background: color-mix(in srgb, var(--foreground, #ebebeb) 4%, transparent); border: 1px solid color-mix(in srgb, var(--border, rgba(142,142,147,0.22)) 70%, transparent); }
-    .qp-box-k { font-size: 11px; color: var(--muted-foreground, #8e8e93); margin-bottom: 3px; }
+    .qp-box { position: relative; padding: 8px 9px 8px 11px; border-radius: 7px; background: color-mix(in srgb, var(--foreground, #ebebeb) 4%, transparent); border: 1px solid color-mix(in srgb, var(--border, rgba(142,142,147,0.22)) 70%, transparent); }
+    .qp-box::before { content: ""; position: absolute; left: 0; top: 5px; bottom: 5px; width: 3px; border-radius: 3px; background: #2563eb; }
+    .qp-box[data-route="monthly"]::before { background: linear-gradient(180deg, #0d9488, #d97706); }
+    .qp-box[data-route="vertex"]::before { background: #0d9488; }
+    .qp-box[data-route="byok"]::before { background: #d97706; }
+    .qp-box-k { display: flex; align-items: center; justify-content: space-between; gap: 5px; font-size: 11px; color: var(--muted-foreground, #8e8e93); margin-bottom: 3px; }
+    .qp-tag { font-size: 9.5px; font-weight: 600; padding: 1px 5px; border-radius: 999px; white-space: nowrap; }
+    .qp-tag[data-route="ultra"] { background: color-mix(in srgb, #2563eb 15%, transparent); color: #60a5fa; }
+    .qp-tag[data-route="monthly"] { background: linear-gradient(90deg, color-mix(in srgb, #0d9488 18%, transparent), color-mix(in srgb, #d97706 18%, transparent)); color: #2dd4bf; }
+    .qp-tag[data-route="vertex"] { background: color-mix(in srgb, #0d9488 16%, transparent); color: #2dd4bf; }
+    .qp-tag[data-route="byok"] { background: color-mix(in srgb, #d97706 16%, transparent); color: #f59e0b; }
     .qp-box-v { font-size: 14px; font-weight: 600; }
     .qp-box-s { font-size: 11px; color: var(--muted-foreground, #8e8e93); margin-top: 3px; }
     .qp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -38,36 +47,36 @@ export const QUOTA_PILOT_SIDEBAR_CSS = `
 export const QUOTA_PILOT_SIDEBAR_STATS_HTML = `
       <section class="qp-card" id="qp-stats-card">
         <div class="qp-head">
-          <span class="qp-title">⚡ 赠金领航 <span class="qp-badge" id="qp-mode-badge" data-mode="ultra">L1 Ultra</span></span>
+          <span class="qp-title">⚡ 赠金领航 <span class="qp-badge" id="qp-mode-badge" data-mode="ultra">L1 订阅方案</span></span>
           <div class="qp-actions">
             <button type="button" class="qp-btn-sub" id="qp-btn-refresh">刷新</button>
             <button type="button" class="qp-btn-sub" id="qp-btn-diag">环境体检</button>
           </div>
         </div>
         <div class="qp-grid">
-          <div class="qp-box">
-            <div class="qp-box-k">Ultra 订阅额度 (跨模式实时)</div>
+          <div class="qp-box" data-route="ultra">
+            <div class="qp-box-k"><span id="qp-k-sub">订阅额度 (跨模式实时)</span><span class="qp-tag" data-route="ultra" id="qp-t-sub">仅订阅</span></div>
             <div class="qp-box-v" id="qp-v-ultra">--</div>
             <div class="qp-box-s" id="qp-s-ultra">等待快照</div>
           </div>
-          <div class="qp-box">
-            <div class="qp-box-k">每月优先池 ($40/月)</div>
+          <div class="qp-box" data-route="monthly">
+            <div class="qp-box-k"><span>每月优先池 ($40/月)</span><span class="qp-tag" data-route="monthly">Vertex / API</span></div>
             <div class="qp-box-v" id="qp-v-monthly">--</div>
             <div class="qp-box-s" id="qp-s-monthly">--</div>
           </div>
-          <div class="qp-box">
-            <div class="qp-box-k">90天 Vertex 赠金池 ($300)</div>
+          <div class="qp-box" data-route="vertex">
+            <div class="qp-box-k"><span>90天赠金池 ($300)</span><span class="qp-tag" data-route="vertex">仅 Vertex</span></div>
             <div class="qp-box-v" id="qp-v-trial">--</div>
             <div class="qp-box-s" id="qp-s-trial">--</div>
           </div>
-          <div class="qp-box">
-            <div class="qp-box-k">自有预付余额 (独立 · Mode A)</div>
+          <div class="qp-box" data-route="byok">
+            <div class="qp-box-k"><span>自有预付余额 (Mode A)</span><span class="qp-tag" data-route="byok">Gemini API</span></div>
             <div class="qp-box-v" id="qp-v-prepay">未启用</div>
             <div class="qp-box-s" id="qp-s-prepay">可在「Gemini API 密钥」面板校准</div>
           </div>
         </div>
         <div class="qp-actions">
-          <button type="button" class="qp-btn" id="qp-btn-ultra" data-target="ultra">切 Ultra 订阅</button>
+          <button type="button" class="qp-btn" id="qp-btn-ultra" data-target="ultra">切订阅方案</button>
           <button type="button" class="qp-btn" id="qp-btn-vertex" data-target="vertex">切 Vertex 赠金</button>
           <button type="button" class="qp-btn" id="qp-btn-byok" data-target="byok">切 Gemini API</button>
           <button type="button" class="qp-btn-sub" id="qp-btn-byok-vault">Gemini API 密钥保险箱 →</button>
@@ -92,11 +101,11 @@ export const QUOTA_PILOT_SIDEBAR_SETTINGS_HTML = `
         <div class="qp-field"><label for="qp-cfg-trem">90天 $300 池期初剩余 ($)</label><input id="qp-cfg-trem" type="number" step="0.01" min="0" /></div>
         <div class="qp-field"><label for="qp-cfg-texp">90天赠金到期日期</label><input id="qp-cfg-texp" type="date" /></div>
         <div class="qp-field"><label for="qp-cfg-floor">防扣卡安全垫 ($)</label><input id="qp-cfg-floor" type="number" step="0.5" min="0" /></div>
-        <div class="qp-field"><label for="qp-cfg-warn">Ultra 预警阈值 (%)</label><input id="qp-cfg-warn" type="number" step="1" min="1" max="50" /></div>
+        <div class="qp-field"><label for="qp-cfg-warn">订阅额度预警阈值 (%)</label><input id="qp-cfg-warn" type="number" step="1" min="1" max="50" /></div>
         <div class="qp-field"><label for="qp-cfg-cd">切换倒计时 (秒，0=立即)</label><input id="qp-cfg-cd" type="number" step="1" min="0" max="15" /></div>
       </div>
       <div class="qp-checks">
-        <label><input id="qp-cfg-auto" type="checkbox" /> Ultra 归零自动切 Vertex</label>
+        <label><input id="qp-cfg-auto" type="checkbox" /> 订阅额度归零自动切 Vertex</label>
         <label><input id="qp-cfg-block3p" type="checkbox" /> Vertex 模式拦截 Claude/GPT 防扣卡</label>
         <label><input id="qp-cfg-future" type="checkbox" /> 燃尽目标计入后续月度 $40</label>
         <label><input id="qp-cfg-toast" type="checkbox" /> 启用 Windows 通知提醒</label>
@@ -120,11 +129,15 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
         if (!st) return;
         latestState = st;
         const mode = st.activeMode === 'vertex' ? 'vertex' : st.activeMode === 'byok' ? 'byok' : 'ultra';
+        const planName = String(st.plan?.name || 'Google 订阅方案');
+        const planShort = String(st.plan?.shortName || '订阅');
         const badge = $('qp-mode-badge');
         if (badge) {
           badge.dataset.mode = mode;
-          badge.textContent = mode === 'vertex' ? 'L2 GCP Vertex 赠金' : mode === 'byok' ? 'L3 Gemini API' : 'L1 Ultra 订阅';
+          badge.textContent = mode === 'vertex' ? 'L2 GCP Vertex 赠金' : mode === 'byok' ? 'L3 Gemini API' : ('L1 ' + planName);
         }
+        if ($('qp-k-sub')) $('qp-k-sub').textContent = planShort + ' 额度 (跨模式实时)';
+        if ($('qp-t-sub')) $('qp-t-sub').textContent = '仅 ' + planShort;
         const u = st.ultra || {};
         if ($('qp-v-ultra')) $('qp-v-ultra').textContent = u.available ? ('5h ' + (u.gemini5hPct ?? '--') + '% · 周 ' + (u.geminiWkPct ?? '--') + '%') : '暂未读取';
         if ($('qp-s-ultra')) $('qp-s-ultra').textContent = u.available ? ('来源: ' + (u.source === 'cli' ? 'agy CLI' : '宿主实时')) : '点右上角刷新';
@@ -176,7 +189,7 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
         const btnByok = $('qp-btn-byok');
         if (btnUltra) {
           btnUltra.disabled = switching || mode === 'ultra';
-          btnUltra.textContent = mode === 'ultra' ? '✓ L1 Ultra' : '切 Ultra';
+          btnUltra.textContent = mode === 'ultra' ? ('✓ L1 ' + planShort) : ('切 ' + planShort);
         }
         if (btnVertex) {
           btnVertex.disabled = switching || mode === 'vertex' || !st.configured || !st.credentialsExist || Boolean(c.cashAlert);
@@ -305,7 +318,8 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
           const msgEl = $('qp-stats-msg');
           if (msgEl) {
             msgEl.dataset.err = 'false';
-            msgEl.textContent = '提醒：Ultra / Vertex 赠金尚有余量，再点一次「切 Gemini API」确认切入个人 API 模式。';
+            const pShort = latestState?.plan?.shortName || '订阅';
+            msgEl.textContent = '提醒：' + pShort + ' / Vertex 赠金尚有余量，再点一次「切 Gemini API」确认切入个人 API 模式。';
           }
           return;
         }

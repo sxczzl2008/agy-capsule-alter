@@ -73,8 +73,15 @@ export function createByokVaultHtml() {
   .card-title { margin: 0; font-size: 13px; font-weight: 650; }
   .muted { font-size: 11.5px; color: var(--muted); }
   .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 8px; }
-  .stat-box { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--layer2); }
-  .stat-k { font-size: 11px; color: var(--muted); }
+  .stat-box { position: relative; padding: 8px 10px 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--layer2); }
+  .stat-box[data-route]::before { content: ""; position: absolute; left: 0; top: 5px; bottom: 5px; width: 3px; border-radius: 3px; background: var(--ultra); }
+  .stat-box[data-route="vertex"]::before { background: var(--vertex); }
+  .stat-box[data-route="byok"]::before { background: var(--byok); }
+  .stat-k { display: flex; align-items: center; justify-content: space-between; gap: 5px; font-size: 11px; color: var(--muted); }
+  .rtag { font-size: 9.5px; font-weight: 600; padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
+  .rtag--ultra { background: color-mix(in srgb, var(--ultra) 14%, transparent); color: var(--ultra); }
+  .rtag--vertex { background: color-mix(in srgb, var(--vertex) 15%, transparent); color: var(--vertex); }
+  .rtag--byok { background: color-mix(in srgb, var(--byok) 15%, transparent); color: var(--byok); }
   .stat-v { font-size: 13.5px; font-weight: 650; margin-top: 2px; }
   .stat-s { font-size: 11px; color: var(--muted); margin-top: 2px; }
   .route-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
@@ -160,7 +167,7 @@ export function createByokVaultHtml() {
     <div class="head-left">
       <div class="title-row">
         <h1>Gemini API 密钥保险箱</h1>
-        <span class="mode-badge" id="mode-badge" data-mode="ultra">L1 Ultra 订阅</span>
+        <span class="mode-badge" id="mode-badge" data-mode="ultra">L1 Google 订阅方案</span>
         <span class="scope-pill">主对话线路专用</span>
       </div>
       <p class="sub">集中加密保管个人 Google AI Studio 密钥，与「思考正文实时中译」的 API 配置完全分离，一键切换不再反复复制粘贴。</p>
@@ -181,22 +188,22 @@ export function createByokVaultHtml() {
 
     <div class="summary-grid">
       <div class="stat-box">
-        <div class="stat-k">当前生效主对话线路</div>
-        <div class="stat-v" id="stat-active">L1 Ultra 订阅</div>
+        <div class="stat-k"><span>当前生效主对话线路</span></div>
+        <div class="stat-v" id="stat-active">L1 Google 订阅方案</div>
         <div class="stat-s" id="stat-active-sub">--</div>
       </div>
-      <div class="stat-box">
-        <div class="stat-k">Ultra 订阅额度</div>
+      <div class="stat-box" data-route="ultra">
+        <div class="stat-k"><span id="stat-ultra-k">订阅额度</span><span class="rtag rtag--ultra" id="stat-ultra-tag">仅订阅</span></div>
         <div class="stat-v" id="stat-ultra">--</div>
         <div class="stat-s" id="stat-ultra-sub">跨模式实时监测</div>
       </div>
-      <div class="stat-box">
-        <div class="stat-k">免费赠金总余量（L2）</div>
+      <div class="stat-box" data-route="vertex">
+        <div class="stat-k"><span>免费赠金总余量</span><span class="rtag rtag--vertex">Vertex / API</span></div>
         <div class="stat-v" id="stat-vertex">--</div>
-        <div class="stat-s" id="stat-vertex-sub">月度 $40 + 90 天 $300</div>
+        <div class="stat-s" id="stat-vertex-sub">月度 $40(通用) + 90天 $300(仅Vertex)</div>
       </div>
-      <div class="stat-box">
-        <div class="stat-k">自有预付余额（独立 · Mode A）</div>
+      <div class="stat-box" data-route="byok">
+        <div class="stat-k"><span>自有预付余额</span><span class="rtag rtag--byok">Gemini API</span></div>
         <div class="stat-v" id="stat-prepay">未启用</div>
         <div class="stat-s" id="stat-prepay-sub">不计入免费赠金燃尽目标</div>
       </div>
@@ -204,8 +211,8 @@ export function createByokVaultHtml() {
 
     <div class="route-grid">
       <button type="button" class="route-btn" id="route-ultra" data-route="ultra" data-active="false">
-        <span class="route-name"><span>L1 Ultra 订阅</span><span class="route-tag" id="tag-ultra">切换</span></span>
-        <span class="route-desc">自动移除系统 BYOK 凭据，恢复 5h/周额度与 Claude/GPT 目录</span>
+        <span class="route-name"><span id="route-ultra-name">L1 订阅方案</span><span class="route-tag" id="tag-ultra">切换</span></span>
+        <span class="route-desc">自动移除系统 BYOK 凭据，恢复账号 5h/周额度与完整模型目录</span>
       </button>
       <button type="button" class="route-btn" id="route-vertex" data-route="vertex" data-active="false">
         <span class="route-name"><span>L2 Vertex 赠金</span><span class="route-tag" id="tag-vertex">切换</span></span>
@@ -436,20 +443,21 @@ export function createByokVaultHtml() {
     setVal('pp-lag-buf', cfg.prepayLagBufferUsd);
   }
 
-  function modeTitle(mode) {
+  function modeTitle(mode, plan) {
     if (mode === 'vertex') return 'L2 GCP Vertex 赠金';
     if (mode === 'byok') return 'L3 Gemini API';
-    return 'L1 Ultra 订阅';
+    return 'L1 ' + String(plan?.name || 'Google 订阅方案');
   }
 
   function needsByokGuard(st) {
+    const planShort = String(st?.plan?.shortName || '订阅');
     const ultraMin = st?.ultra?.minGeminiPct;
     const hasUltra = st?.ultra?.available && typeof ultraMin === 'number' && ultraMin > 0;
     const creditTotal = Number(st?.credits?.totalRemainingUsd) || 0;
     const floor = Number(st?.credits?.safetyFloorUsd) || 5;
     const hasVertex = Boolean(st?.configured && st?.credentialsExist && creditTotal > floor && !st?.credits?.cashAlert);
     const parts = [];
-    if (hasUltra) parts.push('Ultra 剩余 ' + ultraMin + '%');
+    if (hasUltra) parts.push(planShort + ' 剩余 ' + ultraMin + '%');
     if (hasVertex) parts.push('Vertex 赠金尚余 ' + fmtUsd(creditTotal));
     return parts.length ? parts.join('、') : '';
   }
@@ -466,19 +474,25 @@ export function createByokVaultHtml() {
     const byok = st.byok || {};
     const sw = st.switchState || {};
     const mode = st.activeMode || 'ultra';
+    const plan = st.plan || { name: 'Google 订阅方案', shortName: '订阅' };
+    const planName = String(plan.name || 'Google 订阅方案');
+    const planShort = String(plan.shortName || '订阅');
 
     const badge = $('mode-badge');
     if (badge) {
       badge.dataset.mode = mode;
-      badge.textContent = modeTitle(mode);
+      badge.textContent = modeTitle(mode, plan);
     }
 
-    $('stat-active').textContent = modeTitle(mode);
+    $('stat-active').textContent = modeTitle(mode, plan);
     $('stat-active-sub').textContent = mode === 'byok'
       ? ('当前密钥：' + (byok.activeKeyLabel || byok.activeKeyMask || '系统已存密钥'))
       : mode === 'vertex'
         ? '仅允许 Google 原生 Gemini 模型（防误扣卡）'
-        : '走个人 Google AI Ultra 5h / 周限额';
+        : ('走个人 ' + planName + ' 5h / 周限额');
+    if ($('stat-ultra-k')) $('stat-ultra-k').textContent = planShort + ' 额度';
+    if ($('stat-ultra-tag')) $('stat-ultra-tag').textContent = '仅 ' + planShort;
+    if ($('route-ultra-name')) $('route-ultra-name').textContent = 'L1 ' + planName;
 
     const u = st.ultra || {};
     $('stat-ultra').textContent = u.available

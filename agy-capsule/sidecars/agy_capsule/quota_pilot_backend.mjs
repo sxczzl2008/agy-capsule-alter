@@ -86,6 +86,37 @@ export function normalizeHostQuotaGroups(groups) {
   return out.length ? out : null;
 }
 
+export function normalizeSubscriptionPlan(userTier = null) {
+  const id = String(userTier?.id || '').trim().toLowerCase();
+  const rawName = String(userTier?.name || '').trim();
+  if (!id && !rawName) return null;
+  // Cloud pay-as-you-go / enterprise ADC / BYOK are not personal L1 subscription plans.
+  if (id.includes('paygo') || id.includes('enterprise') || id.includes('adc') || /pay as you go|enterprise/i.test(rawName)) {
+    return null;
+  }
+  if (id.includes('ultra') || /\bultra\b/i.test(rawName)) {
+    return { id: id || 'g1-ultra-tier', name: rawName || 'Google AI Ultra', shortName: 'Ultra', detected: true };
+  }
+  if (id.includes('pro') || /\bpro\b/i.test(rawName)) {
+    return { id: id || 'g1-pro-tier', name: rawName || 'Google AI Pro', shortName: 'Pro', detected: true };
+  }
+  if (id.includes('plus') || /\bplus\b/i.test(rawName)) {
+    return { id: id || 'g1-plus-tier', name: rawName || 'Google AI Plus', shortName: 'Plus', detected: true };
+  }
+  if (id.includes('standard') || id.includes('free') || /\bfree\b/i.test(rawName)) {
+    return { id: id || 'standard-tier', name: rawName || 'Google AI Free', shortName: 'Free', detected: true };
+  }
+  const short = rawName.replace(/^Google\s+AI\s+/i, '').trim().slice(0, 12) || '订阅';
+  return { id, name: rawName || short, shortName: short, detected: true };
+}
+
+export const DEFAULT_SUBSCRIPTION_PLAN = Object.freeze({
+  id: '',
+  name: 'Google 订阅方案',
+  shortName: '订阅',
+  detected: false,
+});
+
 export function detectActiveMode(env = process.env, cloudPaygo = false, bootByokActive = false) {
   if (String(env?.AGY_ADC_AUTH || '').toLowerCase() === 'true') return 'vertex';
   if (cloudPaygo === true) return 'vertex';
@@ -144,6 +175,7 @@ export function createQuotaPilotBackend({
   let sysByok = { ...bootByok };
 
   let cloudPaygoObserved = false;
+  let subscriptionPlan = { ...DEFAULT_SUBSCRIPTION_PLAN };
   let ultraGroups = null;
   let ultraObservedAt = 0;
   let ultraSource = 'none';
@@ -178,6 +210,14 @@ export function createQuotaPilotBackend({
     prepayRealtimeLedger = prevState.prepayRealtimeLedger
       .filter(e => e && Number.isFinite(Number(e.ts)) && Number(e.usd) > 0)
       .slice(-256);
+  }
+  if (prevState?.plan && prevState.plan.detected && prevState.plan.shortName) {
+    subscriptionPlan = {
+      id: String(prevState.plan.id || ''),
+      name: String(prevState.plan.name || prevState.plan.shortName),
+      shortName: String(prevState.plan.shortName),
+      detected: true,
+    };
   }
   if (Array.isArray(prevState?.ultra?.groups) && prevState.ultra.groups.length) {
     ultraGroups = prevState.ultra.groups;
@@ -252,6 +292,7 @@ export function createQuotaPilotBackend({
     return {
       enabled: config.enabled,
       activeMode,
+      plan: { ...subscriptionPlan },
       configured,
       credentialsExist,
       ultra,
@@ -294,6 +335,7 @@ export function createQuotaPilotBackend({
     if (!config.toastNotifications) return;
     const minPct = state.ultra?.minGeminiPct;
 
+    const planShort = state.plan?.shortName || '订阅';
     if (state.activeMode === 'ultra' && typeof minPct === 'number') {
       const tier = minPct <= 0 ? 0 : minPct <= 5 ? 5 : minPct <= 10 ? 10 : minPct <= config.warnThresholdPct ? config.warnThresholdPct : null;
       if (tier === null) {
@@ -301,9 +343,9 @@ export function createQuotaPilotBackend({
       } else if (notified.ultraTier === null || tier < notified.ultraTier) {
         notified.ultraTier = tier;
         if (tier === 0) {
-          notifyImpl('Ultra 额度已耗尽 (0%)', '可点击输入框底栏胶囊一键切入 GCP Vertex 赠金模式继续工作。');
+          notifyImpl(`${planShort} 额度已耗尽 (0%)`, '可点击输入框底栏胶囊一键切入 GCP Vertex 赠金模式继续工作。');
         } else {
-          notifyImpl(`Ultra 额度预警：剩余 ${minPct}%`, `Gemini 5h ${state.ultra.gemini5hPct ?? '--'}% / 周 ${state.ultra.geminiWkPct ?? '--'}%，随时可点底栏胶囊切入 Vertex 赠金。`);
+          notifyImpl(`${planShort} 额度预警：剩余 ${minPct}%`, `Gemini 5h ${state.ultra.gemini5hPct ?? '--'}% / 周 ${state.ultra.geminiWkPct ?? '--'}%，随时可点底栏胶囊切入 Vertex 赠金。`);
         }
       }
     }
@@ -311,7 +353,7 @@ export function createQuotaPilotBackend({
     if ((state.activeMode === 'vertex' || state.activeMode === 'byok') && typeof minPct === 'number' && minPct >= 95) {
       if (now() - notified.ultraRecoveredAt > 4 * 60 * 60 * 1000) {
         notified.ultraRecoveredAt = now();
-        notifyImpl('Ultra 额度已回满', `Gemini 5h ${state.ultra.gemini5hPct ?? '--'}% / 周 ${state.ultra.geminiWkPct ?? '--'}%，可点击底栏胶囊切回 Ultra 订阅。`);
+        notifyImpl(`${planShort} 额度已回满`, `Gemini 5h ${state.ultra.gemini5hPct ?? '--'}% / 周 ${state.ultra.geminiWkPct ?? '--'}%，可点击底栏胶囊切回 ${planShort} 方案。`);
       }
     }
 
@@ -407,8 +449,10 @@ export function createQuotaPilotBackend({
     evaluateNotifications(state);
   }
 
-  function observeHostQuota(quotaGroups, cloudPaygo = false, at = now()) {
+  function observeHostQuota(quotaGroups, cloudPaygo = false, at = now(), userTier = null) {
     cloudPaygoObserved = Boolean(cloudPaygo);
+    const parsedPlan = normalizeSubscriptionPlan(userTier);
+    if (parsedPlan) subscriptionPlan = parsedPlan;
     const parsed = normalizeHostQuotaGroups(quotaGroups);
     if (parsed) {
       ultraGroups = parsed;
@@ -485,7 +529,7 @@ export function createQuotaPilotBackend({
   function modeDisplayLabel(mode, keyLabel = '') {
     if (mode === 'vertex') return 'Vertex 赠金';
     if (mode === 'byok') return keyLabel ? `Gemini API (${keyLabel})` : 'Gemini API';
-    return 'Ultra 订阅';
+    return subscriptionPlan.detected ? subscriptionPlan.name : '订阅方案';
   }
 
   function resolveByokTargetKey(requestedKeyId = '') {
@@ -538,7 +582,7 @@ export function createQuotaPilotBackend({
         ? '正在无黑框切入 Vertex AI…'
         : targetMode === 'byok'
           ? `正在注入「${resolvedKeyLabel}」并无黑框切入 Gemini API…`
-          : '正在清除系统 BYOK 凭据并无黑框切回 Ultra 订阅…',
+          : `正在清除系统 BYOK 凭据并无黑框切回 ${subscriptionPlan.shortName} 方案…`,
     };
     persistAndNotifyUi();
     const res = relaunchImpl({
@@ -797,6 +841,7 @@ export function createQuotaPilotBackend({
     const compact = {
       enabled: state.enabled,
       activeMode: state.activeMode,
+      plan: state.plan,
       configured: state.configured,
       credentialsExist: state.credentialsExist,
       ultra: {

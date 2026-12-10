@@ -11,7 +11,13 @@ import {
   estimateGeminiApiCostUsd,
   queryBigQueryBilling,
 } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_bq.mjs';
-import { createQuotaPilotBackend, detectActiveMode, parseAgyUsageJson } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_backend.mjs';
+import {
+  DEFAULT_SUBSCRIPTION_PLAN,
+  createQuotaPilotBackend,
+  detectActiveMode,
+  normalizeSubscriptionPlan,
+  parseAgyUsageJson,
+} from '../agy-capsule/sidecars/agy_capsule/quota_pilot_backend.mjs';
 import {
   ANTIGRAVITY_BYOK_TARGET,
   createByokVault,
@@ -546,6 +552,68 @@ test('backend observes BYOK conversation token deltas without double-counting hi
     assert.equal(backend.getState().prepay.estimatedBalanceUsd, 76.29);
     assert.equal(backend.getState().prepay.realtimeRawUsd, 0);
     assert.equal(backend.getState().prepay.expiryDate, '2027-12-10');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('normalizeSubscriptionPlan adapts dynamically to Free, Plus, Pro, Ultra, and unknown plans without hardcoding Ultra', () => {
+  assert.equal(DEFAULT_SUBSCRIPTION_PLAN.shortName, '订阅');
+  assert.deepEqual(normalizeSubscriptionPlan({ id: 'g1-ultra-tier', name: 'Google AI Ultra' }), {
+    id: 'g1-ultra-tier',
+    name: 'Google AI Ultra',
+    shortName: 'Ultra',
+    detected: true,
+  });
+  assert.deepEqual(normalizeSubscriptionPlan({ id: 'g1-pro-tier', name: 'Google AI Pro' }), {
+    id: 'g1-pro-tier',
+    name: 'Google AI Pro',
+    shortName: 'Pro',
+    detected: true,
+  });
+  assert.deepEqual(normalizeSubscriptionPlan({ id: 'g1-plus-tier', name: 'Google AI Plus' }), {
+    id: 'g1-plus-tier',
+    name: 'Google AI Plus',
+    shortName: 'Plus',
+    detected: true,
+  });
+  assert.deepEqual(normalizeSubscriptionPlan({ id: 'standard-tier', name: 'Free' }), {
+    id: 'standard-tier',
+    name: 'Free',
+    shortName: 'Free',
+    detected: true,
+  });
+  assert.equal(normalizeSubscriptionPlan({ id: 'agy-business-paygo-tier', name: 'Pay As You Go' }), null);
+  assert.equal(normalizeSubscriptionPlan(null), null);
+
+  const dir = mkdtempSync(join(tmpdir(), 'qp-plan-'));
+  const vault = createByokVault({
+    vaultPath: join(dir, 'vault.json'),
+    protectFn: s => `mock:${s}`,
+    unprotectFn: c => c.slice(5),
+    credBridge: {
+      readStatus: () => ({ present: false, mask: '', fingerprint: '', target: ANTIGRAVITY_BYOK_TARGET }),
+      readSecret: () => null,
+      writeSecret: () => ({ ok: true }),
+      deleteSecret: () => ({ ok: true, existed: false }),
+    },
+  });
+  try {
+    const backend = createQuotaPilotBackend({
+      configPath: join(dir, 'cfg.json'),
+      statePath: join(dir, 'state.json'),
+      byokVault: vault,
+      bootSystemByok: { present: false, mask: '', fingerprint: '' },
+      env: {},
+    });
+    // Before detection, neutral fallback is NOT hardcoded to Ultra
+    assert.equal(backend.getState().plan.shortName, '订阅');
+    backend.observeHostQuota([{ displayName: 'Gemini Models', buckets: [{ window: '5h', remainingFraction: 0.8 }] }], false, Date.now(), { id: 'g1-pro-tier', name: 'Google AI Pro' });
+    assert.equal(backend.getState().plan.shortName, 'Pro');
+    assert.equal(backend.getState().plan.name, 'Google AI Pro');
+    // Switching to Pay-as-you-go does NOT erase last known subscription plan
+    backend.observeHostQuota([], true, Date.now(), { id: 'agy-business-paygo-tier', name: 'Pay As You Go' });
+    assert.equal(backend.getState().plan.shortName, 'Pro');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

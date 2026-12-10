@@ -232,6 +232,8 @@ const petSupported = process.platform === 'win32' && basename(dirname(conversati
 const NO_QUOTA = { quotaGroups: [], cloudPaygo: false, hideQuota: false, quotaPaused: false, quotaStaleAt: null };
 let cachedQuota = null;
 let lastQuotaSuccessAt = 0;
+let cachedUserTier = null;
+let userTierChecked = false;
 let quotaManaged = false;
 let deckPageActive = false;
 let sidebarLastSeenAt = 0;
@@ -263,13 +265,24 @@ async function loadQuotaOnce() {
     const groups = data?.response?.groups ?? data?.groups;
     const quotaGroups = Array.isArray(groups) ? groups : [];
     let cloudPaygo = false;
-    if (quotaGroups.length === 0) {
-      // A missing summary alone is not a billing-mode signal. The local user
-      // status identifies Cloud pay-as-you-go separately from subscriptions.
+    let userTier = cachedUserTier;
+    if (quotaGroups.length === 0 || !userTierChecked) {
+      // A missing summary alone is not a billing-mode signal. GetUserStatus also
+      // supplies the logged-in Google AI subscription tier (Free / Plus / Pro / Ultra).
       cloudPaygo = cachedQuota?.cloudPaygo ?? false;
       try {
         const status = await request('GetUserStatus');
-        if (status.ok) cloudPaygo = (await status.json())?.userStatus?.userTier?.id === 'agy-business-paygo-tier';
+        if (status.ok) {
+          const tier = (await status.json())?.userStatus?.userTier || null;
+          if (tier && (tier.id || tier.name)) {
+            userTier = { id: String(tier.id || ''), name: String(tier.name || '') };
+            cachedUserTier = userTier;
+          }
+          userTierChecked = true;
+          if (quotaGroups.length === 0) {
+            cloudPaygo = userTier?.id === 'agy-business-paygo-tier';
+          }
+        }
       } catch {} // Optional detection must not restart the sidecar.
     }
     const firstQuota = cachedQuota === null;
@@ -278,7 +291,7 @@ async function loadQuotaOnce() {
     // Export only the existing successful observation; disk failures must not
     // affect quota scheduling, cache state or upstream retry decisions.
     if (settingsStore.read().exportQuotaJson === true) quotaExporter.publish(groups, lastQuotaSuccessAt);
-    quotaPilot.observeHostQuota(quotaGroups, cloudPaygo, lastQuotaSuccessAt);
+    quotaPilot.observeHostQuota(quotaGroups, cloudPaygo, lastQuotaSuccessAt, userTier);
     if (firstQuota) void deckInjector?.tick?.();
     return { ok: true, quota: cachedQuota };
   } catch (error) {
