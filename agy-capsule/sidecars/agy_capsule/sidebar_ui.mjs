@@ -8,7 +8,7 @@ import { BUBBLE_COLOR_PRESETS } from './bubble_colors.mjs';
 import { QUOTA_PILOT_SIDEBAR_CSS, QUOTA_PILOT_SIDEBAR_STATS_HTML, QUOTA_PILOT_SIDEBAR_SETTINGS_HTML, QUOTA_PILOT_SIDEBAR_SCRIPT } from './quota_pilot_sidebar.mjs';
 import { ALTER_SIDEBAR_CSS, ALTER_SIDEBAR_SETTINGS_HTML, ALTER_SIDEBAR_SCRIPT } from './alter_sidebar.mjs';
 
-export const PANEL_VERSION = 189;
+export const PANEL_VERSION = 190;
 const presentation = createPresentation();
 
 const PV_SVG = {

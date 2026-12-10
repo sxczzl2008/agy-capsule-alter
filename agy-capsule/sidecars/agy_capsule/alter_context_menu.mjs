@@ -487,9 +487,13 @@ export function createAlterContextMenuRuntime(cssText, hooks = {}) {
     if (id === 'toggle-thinking-translate') {
       const cur = typeof hooks.getThinkingTranslate === 'function' ? hooks.getThinkingTranslate() === true : false;
       const next = !cur;
-      safe(() => hooks.onAction?.({ type: 'setThinkingTranslate', enabled: next }));
-      showToast(next ? '已开启思考正文实时中译' : '已关闭思考正文实时中译');
-      return { ok: true, thinkingTranslateEnabled: next };
+      // Right-click shortcut ALWAYS activates safe settled-only mode (never chases live streaming thinking).
+      const payload = next
+        ? { type: 'setThinkingTranslate', enabled: true, timing: 'settled' }
+        : { type: 'setThinkingTranslate', enabled: false };
+      safe(() => hooks.onAction?.(payload));
+      showToast(next ? '已开启思考中译（仅译已结束思考，省 3P 额度）' : '已关闭思考正文实时中译');
+      return { ok: true, thinkingTranslateEnabled: next, ...(next ? { thinkingTranslateTiming: 'settled' } : {}) };
     }
     return void triggerSlashCommand('/' + id, id === 'compact' ? '' : sel);
   };
@@ -550,7 +554,9 @@ export function createAlterContextMenuRuntime(cssText, hooks = {}) {
               ? [{
                   id: 'toggle-thinking-translate',
                   label: hooks.getThinkingTranslate() ? '关闭思考中译' : '开启思考中译',
-                  kbd: hooks.getThinkingTranslate() ? '已开' : '已关',
+                  kbd: hooks.getThinkingTranslate()
+                    ? ((typeof hooks.getThinkingTiming === 'function' && hooks.getThinkingTiming() === 'streaming') ? '追译中' : '已开')
+                    : '已关',
                   icon: 'translate',
                 }]
               : []),

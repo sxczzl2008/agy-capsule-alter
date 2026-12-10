@@ -2711,6 +2711,7 @@ function installRuntime(owner, hash) {
     foldHistoricalSteps: () => alterWorkbench.foldHistoricalSteps(),
     getNavMode: () => alterConfigState.config?.navMode || 'timeline',
     getThinkingTranslate: () => alterConfigState.config?.thinkingTranslateEnabled === true,
+    getThinkingTiming: () => alterConfigState.config?.thinkingTranslateTiming || 'settled',
     onAction: dispatchAlterAction,
   });
   const children = new Map();

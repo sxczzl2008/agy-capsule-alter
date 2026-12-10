@@ -62,7 +62,11 @@ function handleAlterAction(action) {
   if (action.type === 'setNavMode' && typeof action.navMode === 'string') {
     handleAlterConfigUpdate({ navMode: action.navMode });
   } else if (action.type === 'setThinkingTranslate') {
-    handleAlterConfigUpdate({ thinkingTranslateEnabled: action.enabled === true });
+    const patch = { thinkingTranslateEnabled: action.enabled === true };
+    if (action.enabled === true && (action.timing === 'settled' || action.timing === 'streaming')) {
+      patch.thinkingTranslateTiming = action.timing;
+    }
+    handleAlterConfigUpdate(patch);
   } else if (action.type === 'setThinkingDisplayMode' && typeof action.mode === 'string') {
     handleAlterConfigUpdate({ thinkingDisplayMode: action.mode });
   }

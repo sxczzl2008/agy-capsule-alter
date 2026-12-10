@@ -253,6 +253,7 @@ test('Slice 2 config defaults OFF, pure Chinese view, and masks OpenAI API Key',
     const init = store.read();
     assert.equal(init.thinkingTranslateEnabled, false);
     assert.equal(init.thinkingDisplayMode, 'immersive');
+    assert.equal(init.thinkingTranslateTiming, 'settled');
     assert.equal(init.thinkingAgy3pEnabled, true);
     assert.equal(init.thinkingAgy3pModel, 'claude-sonnet-5-5-low');
     assert.deepEqual(THINKING_CASCADE_ORDER, ['agy-3p', 'openai', 'gemini-cli', 'strata', 'free']);
@@ -586,6 +587,65 @@ test('Slice 2 non-destructive thinking overlay protects code/links, excludes sid
   }
 });
 
+test('Slice 2 settled timing skips in-progress streaming thinking by default, translates once finished, and supports explicit streaming chase', () => {
+  const { doc, MiniEl } = makeMiniDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const sent = [];
+  globalThis.document = doc;
+  globalThis.window = { __agyAlterBridge: (raw) => sent.push(JSON.parse(raw)), open() {} };
+
+  try {
+    const wrap = new MiniEl('div');
+    const trigger = new MiniEl('button');
+    trigger.setAttribute('data-testid', 'thinking-collapsible-trigger');
+    trigger.setAttribute('aria-expanded', 'true');
+    const spin = new MiniEl('span');
+    spin.className = 'shimmer-text-mask';
+    spin.textContent = '思考中';
+    trigger.appendChild(spin);
+
+    const body = new MiniEl('div');
+    const p1 = new MiniEl('p');
+    p1.textContent = 'Rapidly reasoning about architecture before auto-collapse.';
+    const p2 = new MiniEl('p');
+    p2.textContent = 'Second streaming paragraph still growing.';
+    body.appendChild(p1);
+    body.appendChild(p2);
+    wrap.appendChild(trigger);
+    wrap.appendChild(body);
+    doc.body.appendChild(wrap);
+
+    const rt = createAlterThinkingOverlayRuntime(ALTER_THINKING_OVERLAY_CSS);
+
+    // 1) Default settled timing: MUST skip in-progress thinking (0 panels, 0 requests!)
+    rt.applyConfig({ thinkingTranslateEnabled: true, thinkingDisplayMode: 'immersive', thinkingTranslateTiming: 'settled' });
+    assert.equal(doc.querySelectorAll('.agy-alt-tr-panel').length, 0);
+    assert.equal(sent.length, 0);
+
+    // 2) Explicit streaming chase setting: translates live in-progress thinking immediately
+    rt.applyConfig({ thinkingTranslateEnabled: true, thinkingDisplayMode: 'immersive', thinkingTranslateTiming: 'streaming' });
+    assert.equal(doc.querySelectorAll('.agy-alt-tr-panel').length, 1);
+    assert.equal(sent.length, 1);
+
+    // 3) Switch back to settled while still streaming -> removes panel cleanly
+    rt.applyConfig({ thinkingTranslateEnabled: true, thinkingDisplayMode: 'immersive', thinkingTranslateTiming: 'settled' });
+    assert.equal(doc.querySelectorAll('.agy-alt-tr-panel').length, 0);
+
+    // 4) Thinking finishes ("思考了 8s", shimmer gone) and stays/is expanded -> translates in settled mode!
+    trigger.textContent = '思考了 8s';
+    const beforeCount = sent.length;
+    rt.sync();
+    assert.equal(doc.querySelectorAll('.agy-alt-tr-panel').length, 1);
+    assert.ok(sent.length > beforeCount);
+
+    rt.dispose();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
 test('Slice 2 right-click menu exposes thinking translation toggle action', () => {
   const { doc } = makeMiniDom();
   const prevDoc = globalThis.document;
@@ -599,6 +659,7 @@ test('Slice 2 right-click menu exposes thinking translation toggle action', () =
       foldHistoricalSteps: () => 0,
       getNavMode: () => 'timeline',
       getThinkingTranslate: () => trOn,
+      getThinkingTiming: () => 'streaming',
       onAction: (a) => actions.push(a),
     });
     ctx.applyConfig({ contextMenuEnabled: true });
@@ -607,7 +668,8 @@ test('Slice 2 right-click menu exposes thinking translation toggle action', () =
     assert.ok(btn);
     assert.match(btn.textContent, /开启思考中译/);
     btn.click();
-    assert.deepEqual(actions, [{ type: 'setThinkingTranslate', enabled: true }]);
+    // Right-click ALWAYS opens in safe settled-only timing (never chases streaming)
+    assert.deepEqual(actions, [{ type: 'setThinkingTranslate', enabled: true, timing: 'settled' }]);
     ctx.dispose();
   } finally {
     globalThis.document = prevDoc;
@@ -675,9 +737,12 @@ test('Slice 2 runtime bundle compiles cleanly and sidebar HTML exposes thinking-
   assert.match(bundle.code, /createAlterThinkingOverlayRuntime/);
   assert.match(bundle.code, /onAlterBridgeEvent/);
 
-  assert.equal(PANEL_VERSION, 189);
+  assert.equal(PANEL_VERSION, 190);
   const html = createSidebarHtml({ version: '1.8.0', releasesUrl: 'https://example.test' });
   assert.match(html, /alt-tr-enabled/);
+  assert.match(html, /alt-tr-timing-seg/);
+  assert.match(html, /仅译已结束思考/);
+  assert.match(html, /强追流式思考/);
   assert.match(html, /alt-tr-agy3p-model/);
   assert.match(html, /alt-strata-start/);
   assert.match(html, /测试 5 级降级链/);

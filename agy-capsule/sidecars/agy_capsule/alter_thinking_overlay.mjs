@@ -142,11 +142,14 @@ export function createAlterThinkingOverlayRuntime(cssText, hooks = {}) {
   const TRIGGER_SEL = '[data-testid="thinking-collapsible-trigger"]';
   const EXCLUDED_ANCESTOR = 'aside, [data-testid="conversation-row-sidebar"], [role="dialog"], .agy-alt-tr-panel';
   const BLOCK_SEL = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, pre';
+  const RUNNING_BTN_SEL = '[data-testid="agent-input-box"] [data-testid="input-cancel-button"], [data-testid="agent-input-box"] [data-testid="stop-button"], [data-testid="input-cancel-button"]';
+  const LIVE_SPIN_SEL = '.shimmer-text-mask, .shimmer-text-content, .animate-pulse, .animate-spin, [data-testid="status-loading-spinner"], [data-testid="status-task-running"]';
   const FILE_URL_RE = /\bfile:\/\/\/[^\s)\]`"'<>]+/g;
   const TOKEN_RE = /⟪\s*([CL])\s*(\d+)\s*⟫/g;
 
   let enabled = false;
   let globalMode = 'immersive';
+  let translateTiming = 'settled';
   let debounceMs = 450;
   let disposed = false;
   let styleEl = null;
@@ -541,7 +544,29 @@ export function createAlterThinkingOverlayRuntime(cssText, hooks = {}) {
     return st;
   };
 
-  const syncThinkingBody = (triggerEl, bodyEl) => {
+  const isThinkingInProgress = (triggerEl, allTriggers) => {
+    if (!triggerEl) return false;
+    const label = String(triggerEl.textContent || '').trim();
+    const hasLiveIndicator = Boolean(
+      triggerEl.querySelector?.(LIVE_SPIN_SEL)
+      || triggerEl.getAttribute?.('data-streaming') === 'true'
+      || triggerEl.getAttribute?.('data-state') === 'streaming'
+    );
+    const hasFinishedLabel = /(?:思考了|已思考|Thought\s+for)\s*\d/i.test(label)
+      || /^(?:思考了|已思考|Thought\b)/i.test(label);
+    if (hasFinishedLabel && !hasLiveIndicator) return false;
+    if (hasLiveIndicator) return true;
+    if (/^(?:正在思考|思考中|Thinking)(?:\.{0,3}|…)?$/i.test(label)) return true;
+    // Fallback for unlabeled/ambiguous trigger at the very tail while host is actively generating
+    const isLast = Array.isArray(allTriggers) && allTriggers[allTriggers.length - 1] === triggerEl;
+    if (isLast && document.querySelector?.(RUNNING_BTN_SEL)) {
+      const wrap = triggerEl.parentElement;
+      if (!wrap?.nextElementSibling) return true;
+    }
+    return false;
+  };
+
+  const syncThinkingBody = (triggerEl, bodyEl, isLiveStreaming = false) => {
     const segments = extractSegments(bodyEl);
     const hasTranslatable = segments.some(s => s.kind === 'prose' && s.translatable);
     if (!hasTranslatable) {
@@ -587,11 +612,12 @@ export function createAlterThinkingOverlayRuntime(cssText, hooks = {}) {
       const prev = st.segStates.get(lastTranslatableIdx);
       if (!prev || prev.source !== tailSeg.text || (!prev.translated && !prev.pending)) {
         untrackTimer(st.tailTimer);
+        const delay = isLiveStreaming ? debounceMs : 60;
         st.tailTimer = trackTimer(() => {
           st.tailTimer = 0;
           if (!enabled || disposed || !states.has(bodyEl)) return;
           dispatchSegment(st, lastTranslatableIdx, false);
-        }, debounceMs);
+        }, delay);
       }
     }
   };
@@ -604,13 +630,15 @@ export function createAlterThinkingOverlayRuntime(cssText, hooks = {}) {
     for (const tr of triggers) {
       if (tr.closest?.(EXCLUDED_ANCESTOR)) continue;
       if (tr.getAttribute('aria-expanded') === 'false') continue;
+      const inProgress = isThinkingInProgress(tr, triggers);
+      if (translateTiming !== 'streaming' && inProgress) continue;
       let body = tr.nextElementSibling;
       while (body && body.getAttribute?.('data-agy-tr-ui') === '1') {
         body = body.nextElementSibling;
       }
       if (!body || body.getAttribute?.('data-agy-tr-ui') === '1') continue;
       seenBodies.add(body);
-      syncThinkingBody(tr, body);
+      syncThinkingBody(tr, body, inProgress);
     }
     for (const bodyEl of [...states.keys()]) {
       if (!seenBodies.has(bodyEl) || bodyEl.isConnected === false) {
@@ -649,7 +677,7 @@ export function createAlterThinkingOverlayRuntime(cssText, hooks = {}) {
         return;
       }
     });
-    observer.observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['aria-expanded'] });
+    observer.observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['aria-expanded', 'class', 'data-state', 'data-streaming'] });
   };
 
   const stopObserver = () => {
@@ -713,9 +741,11 @@ export function createAlterThinkingOverlayRuntime(cssText, hooks = {}) {
     const nextMode = ['immersive', 'bilingual', 'original'].includes(nextCfg.thinkingDisplayMode)
       ? nextCfg.thinkingDisplayMode
       : 'immersive';
+    const nextTiming = nextCfg.thinkingTranslateTiming === 'streaming' ? 'streaming' : 'settled';
     const nextDebounce = Math.min(3000, Math.max(150, Math.round(Number(nextCfg.thinkingDebounceMs) || 450)));
     const modeChanged = nextMode !== globalMode;
     globalMode = nextMode;
+    translateTiming = nextTiming;
     debounceMs = nextDebounce;
 
     if (!nextEnabled) {
@@ -755,6 +785,6 @@ export function createAlterThinkingOverlayRuntime(cssText, hooks = {}) {
     sync,
     onBridgeEvent,
     dispose,
-    _inspect: () => ({ enabled, globalMode, debounceMs, activeBlocks: states.size, inFlight: reqMap.size }),
+    _inspect: () => ({ enabled, globalMode, translateTiming, debounceMs, activeBlocks: states.size, inFlight: reqMap.size }),
   };
 }

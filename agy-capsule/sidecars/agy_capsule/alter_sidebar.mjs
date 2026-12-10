@@ -79,6 +79,14 @@ export const ALTER_SIDEBAR_SETTINGS_HTML = `
           <button type="button" class="alt-seg-btn" data-tr-mode="original" aria-pressed="false">仅原文</button>
         </div>
       </div>
+      <div class="alt-row" style="margin-bottom:6px;">
+        <span class="alt-label">翻译时机档位</span>
+        <div class="alt-seg" id="alt-tr-timing-seg" role="group" aria-label="翻译时机档位">
+          <button type="button" class="alt-seg-btn" data-tr-timing="settled" aria-pressed="true">仅译已结束思考（推荐·省额度）</button>
+          <button type="button" class="alt-seg-btn" data-tr-timing="streaming" aria-pressed="false">强追流式思考（含生成中·高消耗）</button>
+        </div>
+      </div>
+      <div class="alt-hint">提醒：模型思考速度很快，思考完毕后常自动折叠。默认<strong>仅译已结束且处于展开态的思考</strong>，避免刚译出就被折叠而浪费 3P 额度；如需强行实时追译生成中的思维链，可在此手动切至「强追流式思考」。常规右键菜单「开启思考中译」固定按省额度默认档位启动。</div>
       <div class="alt-hint">仅作用于展开后的思考正文，绝不翻译侧栏标题与工具步骤；自动保护代码块与 <code>file://#L</code> 跳链。优先级：<strong>1. AGY 3P (Claude) → 2. OpenAI API → 3. Gemini CLI → 4. 本机 Strata → 5. Free 机翻</strong>。</div>
       <div class="alt-tiers" id="alt-tr-tiers">
         <span class="alt-tier-pill" data-tier="agy-3p">1. AGY 3P (Claude)</span>
@@ -197,6 +205,10 @@ export const ALTER_SIDEBAR_SCRIPT = `
         const trMode = cfg.thinkingDisplayMode || 'immersive';
         document.querySelectorAll('#alt-tr-mode-seg [data-tr-mode]').forEach((btn) => {
           btn.setAttribute('aria-pressed', String(btn.dataset.trMode === trMode));
+        });
+        const trTiming = cfg.thinkingTranslateTiming === 'streaming' ? 'streaming' : 'settled';
+        document.querySelectorAll('#alt-tr-timing-seg [data-tr-timing]').forEach((btn) => {
+          btn.setAttribute('aria-pressed', String(btn.dataset.trTiming === trTiming));
         });
         setInput('alt-tr-agy3p-model', cfg.thinkingAgy3pModel || 'claude-sonnet-5-5-low');
         setInput('alt-tr-oai-url', cfg.thinkingOpenAiBaseUrl || '');
@@ -365,6 +377,13 @@ export const ALTER_SIDEBAR_SCRIPT = `
         btn.addEventListener('click', () => {
           const thinkingDisplayMode = btn.dataset.trMode;
           if (thinkingDisplayMode) void saveAlterPatch({ thinkingDisplayMode }, 'alt-tr-msg');
+        });
+      });
+
+      document.querySelectorAll('#alt-tr-timing-seg [data-tr-timing]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const thinkingTranslateTiming = btn.dataset.trTiming;
+          if (thinkingTranslateTiming) void saveAlterPatch({ thinkingTranslateTiming }, 'alt-tr-msg');
         });
       });
 

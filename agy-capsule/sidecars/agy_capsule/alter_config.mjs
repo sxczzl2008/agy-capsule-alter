@@ -7,6 +7,7 @@ export const DEFAULT_ALTER_CONFIG_PATH = join(ALTER_DATA_DIR, 'alter-workbench-c
 
 export const NAV_MODES = Object.freeze(['timeline', 'outline', 'both', 'off']);
 export const THINKING_DISPLAY_MODES = Object.freeze(['immersive', 'bilingual', 'original']);
+export const THINKING_TRANSLATE_TIMINGS = Object.freeze(['settled', 'streaming']);
 export const THINKING_CASCADE_ORDER = Object.freeze(['agy-3p', 'openai', 'gemini-cli', 'strata', 'free']);
 
 export const DEFAULT_ALTER_CONFIG = Object.freeze({
@@ -21,9 +22,10 @@ export const DEFAULT_ALTER_CONFIG = Object.freeze({
   scrollFloorHealEnabled: true,
   overlayScrollbarClipEnabled: true,
   contextMenuEnabled: true,
-  // Slice 2: Non-destructive thinking body translation (default OFF; pure Chinese default view)
+  // Slice 2: Non-destructive thinking body translation (default OFF; pure Chinese default view; settled-only timing to save 3P quota)
   thinkingTranslateEnabled: false,
   thinkingDisplayMode: 'immersive',
+  thinkingTranslateTiming: 'settled',
   thinkingDebounceMs: 450,
   thinkingAgy3pEnabled: true,
   thinkingAgy3pModel: 'claude-sonnet-5-5-low',
@@ -60,6 +62,9 @@ export function normalizeAlterConfig(raw = {}) {
   const thinkingDisplayMode = THINKING_DISPLAY_MODES.includes(r.thinkingDisplayMode)
     ? r.thinkingDisplayMode
     : DEFAULT_ALTER_CONFIG.thinkingDisplayMode;
+  const thinkingTranslateTiming = THINKING_TRANSLATE_TIMINGS.includes(r.thinkingTranslateTiming)
+    ? r.thinkingTranslateTiming
+    : DEFAULT_ALTER_CONFIG.thinkingTranslateTiming;
   return {
     hostPerfEnabled: r.hostPerfEnabled !== false,
     styleReindexEnabled: r.styleReindexEnabled !== false,
@@ -74,6 +79,7 @@ export function normalizeAlterConfig(raw = {}) {
     contextMenuEnabled: r.contextMenuEnabled !== false,
     thinkingTranslateEnabled: r.thinkingTranslateEnabled === true,
     thinkingDisplayMode,
+    thinkingTranslateTiming,
     thinkingDebounceMs: clampInt(r.thinkingDebounceMs, 150, 3000, DEFAULT_ALTER_CONFIG.thinkingDebounceMs),
     thinkingAgy3pEnabled: r.thinkingAgy3pEnabled !== false,
     thinkingAgy3pModel: cleanStr(r.thinkingAgy3pModel, DEFAULT_ALTER_CONFIG.thinkingAgy3pModel, 120) || DEFAULT_ALTER_CONFIG.thinkingAgy3pModel,
