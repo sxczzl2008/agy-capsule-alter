@@ -1,0 +1,525 @@
+import { execFile } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import {
+  DEFAULT_CONFIG_PATH,
+  DEFAULT_STATE_PATH,
+  atomicWriteJson,
+  createPilotConfigStore,
+  readJsonSafe,
+} from './quota_pilot_config.mjs';
+import {
+  computeCreditSummary,
+  createServiceAccountTokenProvider,
+  loadServiceAccountMeta,
+  queryBigQueryBilling,
+} from './quota_pilot_bq.mjs';
+import {
+  launchDetachedRelaunch,
+  resolveAgyCliExe,
+  resolveAntigravityExe,
+  resolveStandaloneNodeExe,
+  sendWindowsNotification,
+} from './quota_pilot_switcher.mjs';
+
+const CLI_QUOTA_POLL_MS = 3 * 60 * 1000;
+const BQ_POLL_MS = 2 * 60 * 60 * 1000;
+
+export function parseAgyUsageJson(stdout) {
+  const parsed = JSON.parse(String(stdout || '{}'));
+  const groups = parsed?.command?.data?.groups;
+  if (!Array.isArray(groups)) return null;
+  const normalized = [];
+  for (const g of groups) {
+    const rawName = String(g?.name || '');
+    const lower = rawName.toLowerCase();
+    const key = lower.includes('claude') || lower.includes('gpt') ? '3p' : 'gemini';
+    const entry = { key, name: rawName, fiveHour: null, weekly: null };
+    for (const b of g?.buckets || []) {
+      const frac = Number(b?.remaining_fraction);
+      if (!Number.isFinite(frac)) continue;
+      const item = {
+        id: String(b?.id || ''),
+        remainingFraction: Math.max(0, Math.min(1, frac)),
+        pct: Math.round(Math.max(0, Math.min(1, frac)) * 100),
+        resetTime: String(b?.reset_time || ''),
+      };
+      if (b?.window === '5h' || /5h|five/i.test(String(b?.id || b?.name || ''))) entry.fiveHour = item;
+      else if (b?.window === 'weekly' || /week/i.test(String(b?.id || b?.name || ''))) entry.weekly = item;
+    }
+    normalized.push(entry);
+  }
+  return normalized;
+}
+
+export function normalizeHostQuotaGroups(groups) {
+  if (!Array.isArray(groups) || groups.length === 0) return null;
+  const out = [];
+  for (const g of groups) {
+    const rawName = String(g?.displayName || g?.name || g?.modelGroup || '');
+    const lower = rawName.toLowerCase();
+    const key = lower.includes('claude') || lower.includes('gpt') ? '3p' : 'gemini';
+    const entry = { key, name: rawName || (key === '3p' ? 'Claude and GPT models' : 'Gemini Models'), fiveHour: null, weekly: null };
+    for (const b of g?.buckets || []) {
+      const rawFrac = b?.remaining?.case === 'remainingFraction' ? b.remaining.value : (b?.remainingFraction ?? b?.remaining_fraction);
+      const frac = Number(rawFrac);
+      if (!Number.isFinite(frac)) continue;
+      const reset = String(b?.resetTime || b?.reset_time || '');
+      const win = String(b?.window || b?.quotaWindow || '').toLowerCase();
+      const label = String(b?.displayName || b?.name || b?.id || '').toLowerCase();
+      const item = {
+        id: String(b?.id || ''),
+        remainingFraction: Math.max(0, Math.min(1, frac)),
+        pct: Math.round(Math.max(0, Math.min(1, frac)) * 100),
+        resetTime: reset,
+      };
+      if (win.includes('5') || win.includes('five') || label.includes('5') || label.includes('five')) entry.fiveHour = item;
+      else if (win.includes('week') || label.includes('week')) entry.weekly = item;
+    }
+    if (entry.fiveHour || entry.weekly) out.push(entry);
+  }
+  return out.length ? out : null;
+}
+
+export function detectActiveMode(env = process.env, cloudPaygo = false) {
+  if (String(env?.AGY_ADC_AUTH || '').toLowerCase() === 'true') return 'vertex';
+  if (cloudPaygo === true) return 'vertex';
+  return 'ultra';
+}
+
+function summarizeUltra(groups, observedAt, source) {
+  if (!Array.isArray(groups) || !groups.length) {
+    return { available: false, observedAt: observedAt || 0, source: source || 'none', gemini5hPct: null, geminiWkPct: null, gemini5hReset: '', geminiWkReset: '', minGeminiPct: null, groups: [] };
+  }
+  const gem = groups.find(g => g.key === 'gemini') || groups[0];
+  const g5 = gem?.fiveHour?.pct ?? null;
+  const gw = gem?.weekly?.pct ?? null;
+  const nums = [g5, gw].filter(v => typeof v === 'number');
+  return {
+    available: true,
+    observedAt: observedAt || Date.now(),
+    source: source || 'host',
+    gemini5hPct: g5,
+    geminiWkPct: gw,
+    gemini5hReset: gem?.fiveHour?.resetTime || '',
+    geminiWkReset: gem?.weekly?.resetTime || '',
+    minGeminiPct: nums.length ? Math.min(...nums) : null,
+    groups,
+  };
+}
+
+export function createQuotaPilotBackend({
+  configPath = DEFAULT_CONFIG_PATH,
+  statePath = DEFAULT_STATE_PATH,
+  env = process.env,
+  onChange = () => {},
+  fetchImpl = fetch,
+  execFileImpl = execFile,
+  notifyImpl = sendWindowsNotification,
+  relaunchImpl = launchDetachedRelaunch,
+  now = Date.now,
+} = {}) {
+  const configStore = createPilotConfigStore(configPath);
+  const getAccessToken = createServiceAccountTokenProvider({ fetchImpl, now });
+
+  let cloudPaygoObserved = false;
+  let ultraGroups = null;
+  let ultraObservedAt = 0;
+  let ultraSource = 'none';
+  let bqObs = null;
+  let bqBusy = false;
+  let cliBusy = false;
+  let lastDiagnostics = null;
+  let switchState = { status: 'idle', targetMode: '', remainingSec: 0, message: '' };
+  let switchTimer = null;
+  let cliPollTimer = null;
+  let bqPollTimer = null;
+  let startupTimer = null;
+  let disposed = false;
+
+  // Notification deduplication memory
+  const notified = {
+    ultraTier: null, // 20 | 10 | 5 | 0
+    ultraRecoveredAt: 0,
+    cashAlertSent: false,
+    monthlyLagSentDay: '',
+  };
+
+  // Seed last persisted BQ observation if present so UI renders immediately before first live poll.
+  const prevState = readJsonSafe(statePath, null);
+  if (prevState?.bq && typeof prevState.bq === 'object') bqObs = prevState.bq;
+  if (Array.isArray(prevState?.ultra?.groups) && prevState.ultra.groups.length) {
+    ultraGroups = prevState.ultra.groups;
+    ultraObservedAt = Number(prevState.ultra.observedAt) || 0;
+    ultraSource = prevState.ultra.source || 'cache';
+  }
+
+  function getActiveMode() {
+    return detectActiveMode(env, cloudPaygoObserved);
+  }
+
+  function buildState() {
+    const config = configStore.read();
+    const activeMode = getActiveMode();
+    const ultra = summarizeUltra(ultraGroups, ultraObservedAt, ultraSource);
+    const credits = computeCreditSummary(config, bqObs, now());
+    const configured = Boolean(config.projectId && config.credentialsPath);
+    const credentialsExist = Boolean(config.credentialsPath && existsSync(config.credentialsPath));
+    return {
+      enabled: config.enabled,
+      activeMode,
+      configured,
+      credentialsExist,
+      ultra,
+      credits,
+      bq: bqObs || { status: configured ? 'pending' : 'unconfigured' },
+      switchState: { ...switchState },
+      configSummary: {
+        projectId: config.projectId,
+        datasetId: config.datasetId,
+        autoSwitchOnZero: config.autoSwitchOnZero,
+        warnThresholdPct: config.warnThresholdPct,
+        countdownSec: config.countdownSec,
+        safetyFloorUsd: config.safetyFloorUsd,
+        blockThirdPartyInVertex: config.blockThirdPartyInVertex,
+        toastNotifications: config.toastNotifications,
+        includeFutureMonthlyInTarget: config.includeFutureMonthlyInTarget,
+      },
+      diagnostics: lastDiagnostics,
+      updatedAt: now(),
+    };
+  }
+
+  function persistAndNotifyUi() {
+    const state = buildState();
+    try {
+      atomicWriteJson(statePath, state);
+    } catch {}
+    try {
+      onChange(state);
+    } catch {}
+    return state;
+  }
+
+  function evaluateNotifications(state) {
+    const config = configStore.read();
+    if (!config.toastNotifications) return;
+    const minPct = state.ultra?.minGeminiPct;
+
+    if (state.activeMode === 'ultra' && typeof minPct === 'number') {
+      const tier = minPct <= 0 ? 0 : minPct <= 5 ? 5 : minPct <= 10 ? 10 : minPct <= config.warnThresholdPct ? config.warnThresholdPct : null;
+      if (tier === null) {
+        notified.ultraTier = null;
+      } else if (notified.ultraTier === null || tier < notified.ultraTier) {
+        notified.ultraTier = tier;
+        if (tier === 0) {
+          notifyImpl('Ultra 额度已耗尽 (0%)', '可点击输入框底栏胶囊一键切入 GCP Vertex 赠金模式继续工作。');
+        } else {
+          notifyImpl(`Ultra 额度预警：剩余 ${minPct}%`, `Gemini 5h ${state.ultra.gemini5hPct ?? '--'}% / 周 ${state.ultra.geminiWkPct ?? '--'}%，随时可点底栏胶囊切入 Vertex 赠金。`);
+        }
+      }
+    }
+
+    if (state.activeMode === 'vertex' && typeof minPct === 'number' && minPct >= 95) {
+      if (now() - notified.ultraRecoveredAt > 4 * 60 * 60 * 1000) {
+        notified.ultraRecoveredAt = now();
+        notifyImpl('Ultra 额度已回满', `Gemini 5h ${state.ultra.gemini5hPct ?? '--'}% / 周 ${state.ultra.geminiWkPct ?? '--'}%，可点击底栏胶囊切回 Ultra 订阅。`);
+      }
+    }
+
+    if (state.credits?.cashAlert && !notified.cashAlertSent) {
+      notified.cashAlertSent = true;
+      notifyImpl('GCP 现金计费红警！', `BigQuery 检测到非赠金净支出 $${state.credits.netCashCostUsd}，请核对是否误选第三方模型或赠金已耗尽。`);
+    } else if (!state.credits?.cashAlert) {
+      notified.cashAlertSent = false;
+    }
+
+    const today = new Date(now()).toISOString().slice(0, 10);
+    if (state.credits?.monthlyLagWarning && notified.monthlyLagSentDay !== today) {
+      notified.monthlyLagSentDay = today;
+      notifyImpl('本月 $40 赠金燃尽提醒', `本月仅剩 ${state.credits.monthlyDaysLeft} 天，月度赠金尚余 $${state.credits.monthlyRemainingUsd}，建议切入 Vertex 跑重任务。`);
+    }
+  }
+
+  function observeHostQuota(quotaGroups, cloudPaygo = false, at = now()) {
+    cloudPaygoObserved = Boolean(cloudPaygo);
+    const parsed = normalizeHostQuotaGroups(quotaGroups);
+    if (parsed) {
+      ultraGroups = parsed;
+      ultraObservedAt = at;
+      ultraSource = 'host';
+    }
+    const state = persistAndNotifyUi();
+    evaluateNotifications(state);
+  }
+
+  function pollCliQuota() {
+    if (cliBusy || disposed) return Promise.resolve(false);
+    const agyExe = resolveAgyCliExe();
+    if (!agyExe) return Promise.resolve(false);
+    cliBusy = true;
+    const childEnv = { ...env };
+    // Always strip AGY_ADC_AUTH so agy usage --json reads Ultra subscription quotas even while desktop runs in Vertex mode!
+    delete childEnv.AGY_ADC_AUTH;
+    return new Promise(resolve => {
+      execFileImpl(agyExe, ['usage', '--json'], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 15_000,
+        env: childEnv,
+      }, (err, stdout) => {
+        cliBusy = false;
+        if (!err && stdout) {
+          try {
+            const parsed = parseAgyUsageJson(stdout);
+            if (parsed?.length) {
+              ultraGroups = parsed;
+              ultraObservedAt = now();
+              ultraSource = 'cli';
+              const state = persistAndNotifyUi();
+              evaluateNotifications(state);
+              resolve(true);
+              return;
+            }
+          } catch {}
+        }
+        resolve(false);
+      });
+    });
+  }
+
+  async function refreshBigQuery() {
+    if (bqBusy || disposed) return bqObs;
+    const config = configStore.read();
+    if (!config.projectId || !config.credentialsPath) {
+      bqObs = { status: 'unconfigured', queriedAt: now() };
+      persistAndNotifyUi();
+      return bqObs;
+    }
+    bqBusy = true;
+    try {
+      bqObs = await queryBigQueryBilling(config, { getAccessToken, fetchImpl });
+    } catch (error) {
+      bqObs = { status: 'error', message: String(error?.message || error).slice(0, 260), queriedAt: now() };
+    } finally {
+      bqBusy = false;
+    }
+    const state = persistAndNotifyUi();
+    evaluateNotifications(state);
+    return bqObs;
+  }
+
+  function clearSwitchTimer() {
+    if (switchTimer) {
+      clearInterval(switchTimer);
+      switchTimer = null;
+    }
+  }
+
+  function executeSwitchNow(targetMode) {
+    clearSwitchTimer();
+    const config = configStore.read();
+    if (targetMode === 'vertex') {
+      if (!config.credentialsPath || !existsSync(config.credentialsPath)) {
+        switchState = { status: 'error', targetMode, remainingSec: 0, message: '未找到服务账号 JSON，请先在侧边栏配置' };
+        persistAndNotifyUi();
+        return { ok: false, error: switchState.message };
+      }
+      const credits = computeCreditSummary(config, bqObs, now());
+      if (credits.cashAlert) {
+        switchState = { status: 'error', targetMode, remainingSec: 0, message: '检测到非赠金现金支出，已中止切入 Vertex' };
+        persistAndNotifyUi();
+        return { ok: false, error: switchState.message };
+      }
+    }
+    switchState = { status: 'switching', targetMode, remainingSec: 0, message: targetMode === 'vertex' ? '正在无黑框切入 Vertex AI…' : '正在无黑框切回 Ultra 订阅…' };
+    persistAndNotifyUi();
+    const res = relaunchImpl({
+      mode: targetMode,
+      credentialsPath: targetMode === 'vertex' ? config.credentialsPath : '',
+      delayMs: 350,
+    });
+    if (!res.ok) {
+      switchState = { status: 'error', targetMode, remainingSec: 0, message: res.error || '拉起重启失败' };
+      persistAndNotifyUi();
+    }
+    return res;
+  }
+
+  function requestSwitch(targetMode, { immediate = false } = {}) {
+    if (!['ultra', 'vertex'].includes(targetMode)) return { ok: false, error: '无效目标模式' };
+    if (targetMode === getActiveMode()) {
+      switchState = { status: 'idle', targetMode: '', remainingSec: 0, message: '当前已处于该模式' };
+      persistAndNotifyUi();
+      return { ok: true, noop: true };
+    }
+    const config = configStore.read();
+    if (targetMode === 'vertex' && (!config.credentialsPath || !existsSync(config.credentialsPath))) {
+      switchState = { status: 'error', targetMode, remainingSec: 0, message: '请先在侧边栏设置 GCP 服务账号 JSON 路径' };
+      persistAndNotifyUi();
+      return { ok: false, error: switchState.message };
+    }
+    const sec = immediate ? 0 : Math.max(0, Number(config.countdownSec ?? 5));
+    if (sec <= 0) return executeSwitchNow(targetMode);
+
+    clearSwitchTimer();
+    let left = sec;
+    switchState = { status: 'countdown', targetMode, remainingSec: left, message: `${left} 秒后切至 ${targetMode === 'vertex' ? 'Vertex 赠金' : 'Ultra 订阅'}` };
+    persistAndNotifyUi();
+    switchTimer = setInterval(() => {
+      left -= 1;
+      if (left <= 0) {
+        executeSwitchNow(targetMode);
+      } else {
+        switchState = { status: 'countdown', targetMode, remainingSec: left, message: `${left} 秒后切至 ${targetMode === 'vertex' ? 'Vertex 赠金' : 'Ultra 订阅'}` };
+        persistAndNotifyUi();
+      }
+    }, 1000);
+    switchTimer.unref?.();
+    return { ok: true, countdownSec: sec };
+  }
+
+  function cancelSwitch() {
+    clearSwitchTimer();
+    switchState = { status: 'idle', targetMode: '', remainingSec: 0, message: '' };
+    persistAndNotifyUi();
+    return { ok: true };
+  }
+
+  async function runDiagnostics() {
+    const config = configStore.read();
+    const appExe = resolveAntigravityExe();
+    const nodeExe = resolveStandaloneNodeExe();
+    const agyExe = resolveAgyCliExe();
+    let enableAdcFlag = null;
+    try {
+      const cfg = JSON.parse(readFileSync(join(homedir(), '.gemini', 'config', 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
+      enableAdcFlag = cfg?.userSettings?.enableAdc ?? false;
+    } catch {}
+    const saMeta = config.credentialsPath ? loadServiceAccountMeta(config.credentialsPath) : null;
+    const cliOk = await pollCliQuota();
+    const bqResult = await refreshBigQuery();
+    lastDiagnostics = {
+      checkedAt: now(),
+      activeMode: getActiveMode(),
+      appExeFound: Boolean(appExe),
+      nodeExeFound: Boolean(nodeExe),
+      agyCliFound: Boolean(agyExe),
+      agyUsageOk: cliOk || ultraSource === 'cli',
+      configEnableAdc: enableAdcFlag,
+      saValid: Boolean(saMeta),
+      saProjectMatch: Boolean(saMeta && (!config.projectId || saMeta.projectId === config.projectId)),
+      bqStatus: bqResult?.status || 'unknown',
+      bqTable: bqResult?.table || '',
+      bqError: bqResult?.status === 'error' ? bqResult.message : '',
+    };
+    persistAndNotifyUi();
+    return lastDiagnostics;
+  }
+
+  async function handleAction(action = {}) {
+    if (!action || typeof action !== 'object') return { ok: false };
+    switch (action.type) {
+      case 'switch':
+        return requestSwitch(action.mode, { immediate: action.immediate === true });
+      case 'switchNow':
+        return executeSwitchNow(action.mode || switchState.targetMode);
+      case 'cancelSwitch':
+        return cancelSwitch();
+      case 'refresh': {
+        const [cliOk, bq] = await Promise.all([pollCliQuota(), refreshBigQuery()]);
+        return { ok: true, cliOk, bqStatus: bq?.status || 'unknown' };
+      }
+      case 'toggleAutoSwitch': {
+        const next = configStore.update({ autoSwitchOnZero: Boolean(action.enabled) });
+        persistAndNotifyUi();
+        return { ok: true, config: next };
+      }
+      case 'diagnostics':
+        return { ok: true, diagnostics: await runDiagnostics() };
+      default:
+        return { ok: false, error: 'unknown_action' };
+    }
+  }
+
+  function readDeckState() {
+    const state = buildState();
+    const compact = {
+      enabled: state.enabled,
+      activeMode: state.activeMode,
+      configured: state.configured,
+      credentialsExist: state.credentialsExist,
+      ultra: {
+        available: state.ultra.available,
+        gemini5hPct: state.ultra.gemini5hPct,
+        geminiWkPct: state.ultra.geminiWkPct,
+        gemini5hReset: state.ultra.gemini5hReset,
+        geminiWkReset: state.ultra.geminiWkReset,
+        minGeminiPct: state.ultra.minGeminiPct,
+        source: state.ultra.source,
+      },
+      credits: state.credits,
+      bq: {
+        status: state.bq?.status || 'pending',
+        table: state.bq?.table || '',
+        latestUsageEnd: state.bq?.latestUsageEnd || '',
+        queriedAt: state.bq?.queriedAt || 0,
+        message: state.bq?.status === 'error' ? (state.bq?.message || '') : '',
+      },
+      switchState: state.switchState,
+      configSummary: state.configSummary,
+    };
+    return { state: compact, sig: JSON.stringify(compact) };
+  }
+
+  function start() {
+    persistAndNotifyUi();
+    startupTimer = setTimeout(() => {
+      if (disposed) return;
+      if (getActiveMode() === 'vertex' || !ultraGroups) void pollCliQuota();
+      void refreshBigQuery();
+    }, 3500);
+    startupTimer.unref?.();
+
+    cliPollTimer = setInterval(() => {
+      if (disposed) return;
+      // In Vertex mode (or if host summary has not delivered Ultra data), keep Ultra quota fresh via agy CLI.
+      if (getActiveMode() === 'vertex' || !ultraGroups || (now() - ultraObservedAt > CLI_QUOTA_POLL_MS * 2)) {
+        void pollCliQuota();
+      }
+    }, CLI_QUOTA_POLL_MS);
+    cliPollTimer.unref?.();
+
+    bqPollTimer = setInterval(() => {
+      if (!disposed) void refreshBigQuery();
+    }, BQ_POLL_MS);
+    bqPollTimer.unref?.();
+  }
+
+  function dispose() {
+    disposed = true;
+    clearSwitchTimer();
+    clearTimeout(startupTimer);
+    clearInterval(cliPollTimer);
+    clearInterval(bqPollTimer);
+  }
+
+  return {
+    start,
+    dispose,
+    getState: buildState,
+    getConfig: () => configStore.read(),
+    updateConfig: (patch) => {
+      const next = configStore.update(patch);
+      persistAndNotifyUi();
+      return next;
+    },
+    observeHostQuota,
+    pollCliQuota,
+    refreshBigQuery,
+    handleAction,
+    readDeckState,
+    runDiagnostics,
+  };
+}

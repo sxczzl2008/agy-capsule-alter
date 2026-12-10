@@ -1,0 +1,107 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+export const PILOT_DATA_DIR = join(homedir(), '.gemini', 'config', 'agy-capsule');
+export const DEFAULT_CONFIG_PATH = join(PILOT_DATA_DIR, 'quota-pilot-config.json');
+export const DEFAULT_STATE_PATH = join(PILOT_DATA_DIR, 'quota-pilot-state.json');
+
+export const DEFAULT_PILOT_CONFIG = Object.freeze({
+  enabled: true,
+  projectId: '',
+  billingAccountId: '',
+  datasetId: 'billing_export',
+  location: 'global',
+  credentialsPath: '',
+  // Monthly recurring benefit pool (e.g. $40/mo Google Developer Program credit)
+  monthlyPoolLimitUsd: 40,
+  monthlyBaselineRemainingUsd: 40,
+  monthlyBaselineDate: '', // YYYY-MM-DD (local date when baseline was recorded)
+  // 90-day GCP Free Credit pool (e.g. $300 Vertex AI eligible credit)
+  trialPoolLimitUsd: 300,
+  trialBaselineRemainingUsd: 300,
+  trialStartDate: '',      // YYYY-MM-DD
+  trialExpiryDate: '',     // YYYY-MM-DD
+  includeFutureMonthlyInTarget: true,
+  // Guardrails & automation
+  safetyFloorUsd: 5,
+  warnThresholdPct: 20,
+  autoSwitchOnZero: false,
+  countdownSec: 5,
+  toastNotifications: true,
+  blockThirdPartyInVertex: true,
+});
+
+function cleanStr(v, max = 260) {
+  if (typeof v !== 'string') return '';
+  return v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max);
+}
+
+function cleanDate(v) {
+  const s = cleanStr(v, 20);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+}
+
+function clampNum(v, min, max, fallback) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n * 100) / 100));
+}
+
+export function normalizePilotConfig(raw = {}) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  return {
+    enabled: r.enabled !== false,
+    projectId: cleanStr(r.projectId, 128),
+    billingAccountId: cleanStr(r.billingAccountId, 64),
+    datasetId: cleanStr(r.datasetId, 128) || 'billing_export',
+    location: cleanStr(r.location, 32) || 'global',
+    credentialsPath: cleanStr(r.credentialsPath, 320),
+    monthlyPoolLimitUsd: clampNum(r.monthlyPoolLimitUsd, 0, 10000, DEFAULT_PILOT_CONFIG.monthlyPoolLimitUsd),
+    monthlyBaselineRemainingUsd: clampNum(r.monthlyBaselineRemainingUsd, 0, 10000, DEFAULT_PILOT_CONFIG.monthlyBaselineRemainingUsd),
+    monthlyBaselineDate: cleanDate(r.monthlyBaselineDate),
+    trialPoolLimitUsd: clampNum(r.trialPoolLimitUsd, 0, 100000, DEFAULT_PILOT_CONFIG.trialPoolLimitUsd),
+    trialBaselineRemainingUsd: clampNum(r.trialBaselineRemainingUsd, 0, 100000, DEFAULT_PILOT_CONFIG.trialBaselineRemainingUsd),
+    trialStartDate: cleanDate(r.trialStartDate),
+    trialExpiryDate: cleanDate(r.trialExpiryDate),
+    includeFutureMonthlyInTarget: r.includeFutureMonthlyInTarget !== false,
+    safetyFloorUsd: clampNum(r.safetyFloorUsd, 0, 500, DEFAULT_PILOT_CONFIG.safetyFloorUsd),
+    warnThresholdPct: Math.round(clampNum(r.warnThresholdPct, 1, 50, DEFAULT_PILOT_CONFIG.warnThresholdPct)),
+    autoSwitchOnZero: r.autoSwitchOnZero === true,
+    countdownSec: Math.round(clampNum(r.countdownSec, 0, 15, DEFAULT_PILOT_CONFIG.countdownSec)),
+    toastNotifications: r.toastNotifications !== false,
+    blockThirdPartyInVertex: r.blockThirdPartyInVertex !== false,
+  };
+}
+
+export function atomicWriteJson(filePath, data) {
+  mkdirSync(dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
+  renameSync(tmp, filePath);
+}
+
+export function readJsonSafe(filePath, fallback = null) {
+  try {
+    return JSON.parse(readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    return fallback;
+  }
+}
+
+export function createPilotConfigStore(configPath = DEFAULT_CONFIG_PATH) {
+  let cached = null;
+  const read = () => {
+    const disk = readJsonSafe(configPath, null);
+    cached = normalizePilotConfig(disk || {});
+    return cached;
+  };
+  const update = (patch = {}) => {
+    const current = read();
+    const next = normalizePilotConfig({ ...current, ...(patch && typeof patch === 'object' ? patch : {}) });
+    atomicWriteJson(configPath, next);
+    cached = next;
+    return next;
+  };
+  return { path: configPath, read, update };
+}

@@ -1,0 +1,18 @@
+{
+  "quota-pilot-guard": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node -e \"var f=require('fs'),p=require('path'),o=require('os'),u=require('url'),e=process.env,h=o.homedir(),hit=0;for(var d of[e.PLUGIN_ROOT,e.AGY_PLUGIN_ROOT,p.join(h,'.gemini','config','plugins','agy-capsule-alter'),p.join(h,'.gemini','config','plugins','agy-capsule')]){if(!d)continue;var s=p.resolve(d,'sidecars','agy_capsule','quota_pilot_hook.mjs');if(f.existsSync(s)){hit=1;import(u.pathToFileURL(s).href).then(function(m){return m.runHookCli()}).catch(function(){process.stdout.write('{}')});break;}}if(!hit)process.stdout.write('{}')\"",
+        "timeout": 5
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node -e \"var f=require('fs'),p=require('path'),o=require('os'),u=require('url'),e=process.env,h=o.homedir(),hit=0;for(var d of[e.PLUGIN_ROOT,e.AGY_PLUGIN_ROOT,p.join(h,'.gemini','config','plugins','agy-capsule-alter'),p.join(h,'.gemini','config','plugins','agy-capsule')]){if(!d)continue;var s=p.resolve(d,'sidecars','agy_capsule','quota_pilot_hook.mjs');if(f.existsSync(s)){hit=1;import(u.pathToFileURL(s).href).then(function(m){return m.runHookCli()}).catch(function(){process.stdout.write('{\\\"decision\\\":\\\"allow\\\"}')});break;}}if(!hit)process.stdout.write('{\\\"decision\\\":\\\"allow\\\"}')\"",
+        "timeout": 5
+      }
+    ]
+  }
+}

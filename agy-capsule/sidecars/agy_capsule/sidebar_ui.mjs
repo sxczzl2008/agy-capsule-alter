@@ -5,6 +5,7 @@ import { EFFORT_BAR_CSS, EFFORT_TRACK_MARKUP } from './effort_bar.mjs';
 import { createMotionThemes } from './motion_themes.mjs';
 import { createVersionPanel } from './version_ui.mjs';
 import { BUBBLE_COLOR_PRESETS } from './bubble_colors.mjs';
+import { QUOTA_PILOT_SIDEBAR_CSS, QUOTA_PILOT_SIDEBAR_STATS_HTML, QUOTA_PILOT_SIDEBAR_SETTINGS_HTML, QUOTA_PILOT_SIDEBAR_SCRIPT } from './quota_pilot_sidebar.mjs';
 
 export const PANEL_VERSION = 186;
 const presentation = createPresentation();
@@ -997,6 +998,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     .cdp-notice[hidden] { display: none; }
     .cdp-notice-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; margin-bottom: 3px; }
     .cdp-notice-title { font-weight: 600; color: var(--foreground, #ebebeb); min-width: 0; }
+    ${ide ? '' : QUOTA_PILOT_SIDEBAR_CSS}
     #cdp-notice-dismiss { display: grid; place-items: center; flex-shrink: 0; width: 22px; height: 22px; margin: -2px -2px 0 0; border: 0; border-radius: 5px; padding: 0; color: var(--muted-foreground, #8e8e93); background: transparent; cursor: pointer; }
     #cdp-notice-dismiss[hidden] { display: none; }
     #cdp-notice-dismiss:hover { color: var(--foreground, #ebebeb); background: color-mix(in srgb, var(--foreground, #ebebeb) 10%, transparent); }
@@ -1361,6 +1363,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       </section>
       <div class="divider"></div>
       <div id="quota-root" class="stats-quota"></div>
+      ${ide ? '' : QUOTA_PILOT_SIDEBAR_STATS_HTML}
       ${ide ? '<section id="ide-quota-tools" class="ide-tools" hidden><small id="ide-quota-source"></small><button type="button" data-ide-action="cli-quota"></button><small id="ide-cli-status" role="status"></small></section><section id="ide-diagnostics" class="ide-tools" hidden><small id="ide-data-note"></small><button type="button" data-ide-action="data-directory"></button></section>' : ''}
       <section class="stats-usage" id="usage-root" hidden>
         <div class="usage-block" id="usage-activity" hidden></div>
@@ -1862,6 +1865,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
         </span>
       </div>
     </div>` : ''}
+    ${ide ? '' : QUOTA_PILOT_SIDEBAR_SETTINGS_HTML}
   </section>
 
   <section class="settings settings-fx sidebar-view" id="sidebar-fx" role="tabpanel" aria-labelledby="sidebar-tab-fx" tabindex="0" hidden>
@@ -4409,6 +4413,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
         }
         refreshFailures = 0;
         lastData = d;
+        window.__agyQuotaPilotSync?.(d.quotaPilot, d.quotaPilotConfig);
         const footerCode = ['missing', 'unreachable'].includes(lastData?.deckCdp) ? 'F1'
           : ({ unverified: 'F2', 'inject-failed': 'F4', 'no-anchor': 'F3' }[d.deckCdp] || '');
         const code = ['S3', 'S4'].includes(d.health?.code) ? d.health.code : footerCode;
@@ -4740,6 +4745,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { presentation.apply(document.body, prefs); });
     }
     updateSidebarPolling();
+    ${ide ? '' : QUOTA_PILOT_SIDEBAR_SCRIPT}
   </script>
 </body>
 </html>`;

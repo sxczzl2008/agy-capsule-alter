@@ -28,11 +28,13 @@ import { createPluginUpdater, UPDATE_ROUTE } from './version_update.mjs';
 import { classifyQuotaFailure, createQuotaScheduler } from './quota_scheduler.mjs';
 import { createQuotaExporter } from './quota_export.mjs';
 import { createSshCdpBridge } from './ssh_cdp_bridge.mjs';
+import { createQuotaPilotBackend } from './quota_pilot_backend.mjs';
 
 const SIDECAR_STARTED_AT = Date.now();
 const LAUNCH_WARMUP_GRACE_MS = 1800;
 const settingsStore = createSettingsStore();
 const quotaExporter = createQuotaExporter();
+const quotaPilot = createQuotaPilotBackend({ onChange: () => { void deckInjector?.tick?.(); } });
 const bubbleColorStore = createBubbleColorStore();
 const checkVersion = createVersionChecker({ getPrefs: () => settingsStore.read() });
 const updatePlugin = createPluginUpdater({ sidecarDirectory: dirname(fileURLToPath(import.meta.url)), checkVersion });
@@ -239,6 +241,7 @@ async function loadQuotaOnce() {
     // Export only the existing successful observation; disk failures must not
     // affect quota scheduling, cache state or upstream retry decisions.
     if (settingsStore.read().exportQuotaJson === true) quotaExporter.publish(groups, lastQuotaSuccessAt);
+    quotaPilot.observeHostQuota(quotaGroups, cloudPaygo, lastQuotaSuccessAt);
     if (firstQuota) void deckInjector?.tick?.();
     return { ok: true, quota: cachedQuota };
   } catch (error) {
@@ -695,7 +698,8 @@ const petProjectByConv = new Map();
 const sidecarOwnProjectId = (() => {
   try {
     const config = JSON.parse(readFileSync(join(homedir(), '.gemini', 'config', 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
-    const id = config.sidecars?.['agy-capsule/agy_capsule']?.projectId;
+    const id = config.sidecars?.['agy-capsule-alter/agy_capsule']?.projectId
+      ?? config.sidecars?.['agy-capsule/agy_capsule']?.projectId;
     return isProjectId(id) ? id : '';
   } catch {
     return '';
@@ -838,6 +842,8 @@ export async function startPanel(loadSdk = () => import('sidecar_sdk'), env = pr
       deckCdpInfo: cdpNotice.info(deckCdp),
       sshBridge: sshBridge?.status?.() ?? null,
       availableModels: deckInjector?.models?.(conversationId) ?? [],
+      quotaPilot: quotaPilot.getState(),
+      quotaPilotConfig: quotaPilot.getConfig(),
     };
   }, 'POST');
   app.api('/api/quota/refresh', () => {
@@ -884,6 +890,15 @@ export async function startPanel(loadSdk = () => import('sidecar_sdk'), env = pr
     ok: true,
     sshBridge: (await sshBridge?.restart?.()) ?? null,
   }), 'POST');
+  app.api('/api/quota-pilot/state', () => ({ state: quotaPilot.getState(), config: quotaPilot.getConfig() }), 'POST');
+  app.api('/api/quota-pilot/config', (data) => {
+    const config = quotaPilot.updateConfig(data);
+    return { ok: true, config, state: quotaPilot.getState() };
+  }, 'POST');
+  app.api('/api/quota-pilot/action', async (data) => ({
+    ...await quotaPilot.handleAction(data),
+    state: quotaPilot.getState(),
+  }), 'POST');
   const ready = app.run();
   installAsyncHostRoutes(app);
   await ready;
@@ -914,7 +929,10 @@ if (isMain && (process.env.ANTIGRAVITY_LS_ADDRESS || process.env.ANTIGRAVITY_SID
     readInputPet,
     readUpdateState,
     onUpdateAction: handleUpdateAction,
+    readPilotState: () => quotaPilot.readDeckState(),
+    onPilotAction: action => { void quotaPilot.handleAction(action); },
   });
+  quotaPilot.start();
   // Pre-warm launch panel / usage / quota caches immediately on sidecar startup
   // so the first rendered frame is fast and complete instead of popping in piece-by-piece.
   const startupPrefs = settingsStore.read();
@@ -971,6 +989,7 @@ if (isMain && (process.env.ANTIGRAVITY_LS_ADDRESS || process.env.ANTIGRAVITY_SID
     stopWatching();
     if (sidebarIdleTimer) { clearTimeout(sidebarIdleTimer); sidebarIdleTimer = null; }
     quotaScheduler.dispose();
+    quotaPilot.dispose();
     clearInterval(petTimer);
     desktopPet?.stop();
     console.log('[agy-capsule] restarting/stopping:', reason);

@@ -1,0 +1,274 @@
+// Sidebar card + settings section for Quota Burn Pilot (mounted in sidebar_ui.mjs with minimal diff).
+
+export const QUOTA_PILOT_SIDEBAR_CSS = `
+    .qp-card { grid-column: 1 / -1; margin-top: 8px; padding: 10px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--border, rgba(142,142,147,0.28)) 85%, transparent); background: color-mix(in srgb, var(--foreground, #ebebeb) 3%, transparent); font-variant-numeric: tabular-nums; }
+    .qp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+    .qp-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
+    .qp-badge { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, #388bfd 16%, transparent); color: #60a5fa; }
+    .qp-badge[data-mode="vertex"] { background: color-mix(in srgb, #14b8a6 18%, transparent); color: #2dd4bf; }
+    .qp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px; margin-bottom: 8px; }
+    .qp-box { padding: 8px 9px; border-radius: 7px; background: color-mix(in srgb, var(--foreground, #ebebeb) 4%, transparent); border: 1px solid color-mix(in srgb, var(--border, rgba(142,142,147,0.22)) 70%, transparent); }
+    .qp-box-k { font-size: 11px; color: var(--muted-foreground, #8e8e93); margin-bottom: 3px; }
+    .qp-box-v { font-size: 14px; font-weight: 600; }
+    .qp-box-s { font-size: 11px; color: var(--muted-foreground, #8e8e93); margin-top: 3px; }
+    .qp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .qp-btn { border: 0; border-radius: 6px; padding: 5px 10px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; color: #fff; background: #0d9488; }
+    .qp-btn[data-target="ultra"] { background: #2563eb; }
+    .qp-btn:disabled { opacity: .45; cursor: default; }
+    .qp-btn-sub { border: 1px solid color-mix(in srgb, var(--border, rgba(142,142,147,0.34)) 90%, transparent); border-radius: 6px; padding: 4px 9px; font: inherit; font-size: 11.5px; cursor: pointer; background: transparent; color: var(--foreground, #ebebeb); }
+    .qp-btn-sub:hover { background: color-mix(in srgb, var(--foreground, #ebebeb) 8%, transparent); }
+    .qp-msg { margin-top: 6px; font-size: 11.5px; color: var(--muted-foreground, #8e8e93); white-space: pre-wrap; word-break: break-word; }
+    .qp-msg[data-err="true"] { color: #f87171; }
+    .qp-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; margin-top: 6px; }
+    .qp-field { display: flex; flex-direction: column; gap: 3px; }
+    .qp-field label { font-size: 11px; color: var(--muted-foreground, #8e8e93); }
+    .qp-field input[type="text"], .qp-field input[type="number"], .qp-field input[type="date"] {
+      width: 100%; padding: 5px 7px; border-radius: 5px; font: inherit; font-size: 12px;
+      background: color-mix(in srgb, var(--foreground, #ebebeb) 5%, var(--background, #141414));
+      color: var(--foreground, #ebebeb);
+      border: 1px solid color-mix(in srgb, var(--border, rgba(142,142,147,0.34)) 90%, transparent);
+    }
+    .qp-checks { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0; font-size: 12px; }
+    .qp-checks label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+`;
+
+export const QUOTA_PILOT_SIDEBAR_STATS_HTML = `
+      <section class="qp-card" id="qp-stats-card">
+        <div class="qp-head">
+          <span class="qp-title">⚡ 赠金领航 <span class="qp-badge" id="qp-mode-badge" data-mode="ultra">L1 Ultra</span></span>
+          <div class="qp-actions">
+            <button type="button" class="qp-btn-sub" id="qp-btn-refresh">刷新</button>
+            <button type="button" class="qp-btn-sub" id="qp-btn-diag">环境体检</button>
+          </div>
+        </div>
+        <div class="qp-grid">
+          <div class="qp-box">
+            <div class="qp-box-k">Ultra 订阅额度 (跨模式实时)</div>
+            <div class="qp-box-v" id="qp-v-ultra">--</div>
+            <div class="qp-box-s" id="qp-s-ultra">等待快照</div>
+          </div>
+          <div class="qp-box">
+            <div class="qp-box-k">每月优先池 ($40/月)</div>
+            <div class="qp-box-v" id="qp-v-monthly">--</div>
+            <div class="qp-box-s" id="qp-s-monthly">--</div>
+          </div>
+          <div class="qp-box">
+            <div class="qp-box-k">90天 Vertex 赠金池 ($300)</div>
+            <div class="qp-box-v" id="qp-v-trial">--</div>
+            <div class="qp-box-s" id="qp-s-trial">--</div>
+          </div>
+        </div>
+        <div class="qp-actions">
+          <button type="button" class="qp-btn" id="qp-btn-switch" data-target="vertex">一键切 Vertex 赠金</button>
+          <button type="button" class="qp-btn-sub" id="qp-btn-cancel" hidden>取消倒计时</button>
+          <span class="qp-box-s" id="qp-s-bq" style="margin-left:auto">BigQuery: --</span>
+        </div>
+        <div class="qp-msg" id="qp-stats-msg"></div>
+      </section>
+`;
+
+export const QUOTA_PILOT_SIDEBAR_SETTINGS_HTML = `
+    <div class="settings-scope">赠金领航 · GCP Vertex AI 配置（仅存本机，绝不入仓）</div>
+    <div class="qp-card" id="qp-settings-card" style="margin-top:0">
+      <div class="qp-form">
+        <div class="qp-field"><label for="qp-cfg-project">GCP 项目 ID</label><input id="qp-cfg-project" type="text" placeholder="例如 gen-lang-client-xxxx" /></div>
+        <div class="qp-field"><label for="qp-cfg-billing">GCP 结算账号 ID（可选备注）</label><input id="qp-cfg-billing" type="text" placeholder="例如 01XXXX-XXXXXX-XXXXXX" /></div>
+        <div class="qp-field"><label for="qp-cfg-dataset">BigQuery 账单数据集</label><input id="qp-cfg-dataset" type="text" placeholder="billing_export" /></div>
+        <div class="qp-field"><label for="qp-cfg-sa">服务账号 JSON 本机路径</label><input id="qp-cfg-sa" type="text" placeholder="C:\\Users\\...\\.gcp\\sa.json" /></div>
+        <div class="qp-field"><label for="qp-cfg-mrem">本月 $40 池期初剩余 ($)</label><input id="qp-cfg-mrem" type="number" step="0.01" min="0" /></div>
+        <div class="qp-field"><label for="qp-cfg-mdate">基线记录日期</label><input id="qp-cfg-mdate" type="date" /></div>
+        <div class="qp-field"><label for="qp-cfg-trem">90天 $300 池期初剩余 ($)</label><input id="qp-cfg-trem" type="number" step="0.01" min="0" /></div>
+        <div class="qp-field"><label for="qp-cfg-texp">90天赠金到期日期</label><input id="qp-cfg-texp" type="date" /></div>
+        <div class="qp-field"><label for="qp-cfg-floor">防扣卡安全垫 ($)</label><input id="qp-cfg-floor" type="number" step="0.5" min="0" /></div>
+        <div class="qp-field"><label for="qp-cfg-warn">Ultra 预警阈值 (%)</label><input id="qp-cfg-warn" type="number" step="1" min="1" max="50" /></div>
+        <div class="qp-field"><label for="qp-cfg-cd">切换倒计时 (秒，0=立即)</label><input id="qp-cfg-cd" type="number" step="1" min="0" max="15" /></div>
+      </div>
+      <div class="qp-checks">
+        <label><input id="qp-cfg-auto" type="checkbox" /> Ultra 归零自动切 Vertex</label>
+        <label><input id="qp-cfg-block3p" type="checkbox" /> Vertex 模式拦截 Claude/GPT 防扣卡</label>
+        <label><input id="qp-cfg-future" type="checkbox" /> 燃尽目标计入后续月度 $40</label>
+        <label><input id="qp-cfg-toast" type="checkbox" /> 启用 Windows 通知提醒</label>
+      </div>
+      <div class="qp-actions">
+        <button type="button" class="qp-btn" id="qp-cfg-save">保存本机配置</button>
+        <button type="button" class="qp-btn-sub" id="qp-cfg-test">保存并测试 BigQuery</button>
+      </div>
+      <div class="qp-msg" id="qp-cfg-msg"></div>
+    </div>
+`;
+
+export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
+    (function initQuotaPilotSidebar() {
+      const $ = (id) => document.getElementById(id);
+      const fmtUsd = (n) => '$' + (Number(n) || 0).toFixed(2);
+      let latestState = null;
+      let cfgLoaded = false;
+
+      function renderState(st) {
+        if (!st) return;
+        latestState = st;
+        const mode = st.activeMode === 'vertex' ? 'vertex' : 'ultra';
+        const badge = $('qp-mode-badge');
+        if (badge) {
+          badge.dataset.mode = mode;
+          badge.textContent = mode === 'vertex' ? 'L2 GCP Vertex 赠金' : 'L1 Ultra 订阅';
+        }
+        const u = st.ultra || {};
+        if ($('qp-v-ultra')) $('qp-v-ultra').textContent = u.available ? ('5h ' + (u.gemini5hPct ?? '--') + '% · 周 ' + (u.geminiWkPct ?? '--') + '%') : '暂未读取';
+        if ($('qp-s-ultra')) $('qp-s-ultra').textContent = u.available ? ('来源: ' + (u.source === 'cli' ? 'agy CLI' : '宿主实时')) : '点右上角刷新';
+
+        const c = st.credits || {};
+        if ($('qp-v-monthly')) $('qp-v-monthly').textContent = fmtUsd(c.monthlyRemainingUsd) + ' / ' + fmtUsd(c.monthlyPoolLimitUsd);
+        if ($('qp-s-monthly')) $('qp-s-monthly').textContent = '剩 ' + (c.monthlyDaysLeft ?? '--') + ' 天 · 建议日均 ' + fmtUsd(c.monthlyDailyTargetUsd);
+        if ($('qp-v-trial')) $('qp-v-trial').textContent = fmtUsd(c.trialRemainingUsd) + ' / ' + fmtUsd(c.trialPoolLimitUsd);
+        if ($('qp-s-trial')) {
+          $('qp-s-trial').textContent = c.trialDaysLeft
+            ? ('剩 ' + c.trialDaysLeft + ' 天 · 合并需日均 ' + fmtUsd(c.combinedDailyTargetUsd))
+            : '请到设置填入到期日';
+        }
+        const bq = st.bq || {};
+        const bqLabel = bq.status === 'ok' ? ('BigQuery 已对账' + (c.cashAlert ? ' · 现金红警!' : ''))
+          : bq.status === 'awaiting_table' ? 'BigQuery 已连通（待首表）'
+          : bq.status === 'unconfigured' ? 'BigQuery 未配置'
+          : bq.status === 'error' ? ('BigQuery 错误') : 'BigQuery 连接中…';
+        if ($('qp-s-bq')) $('qp-s-bq').textContent = bqLabel;
+
+        const sw = st.switchState || {};
+        const swBtn = $('qp-btn-switch');
+        const cancelBtn = $('qp-btn-cancel');
+        if (cancelBtn) cancelBtn.hidden = sw.status !== 'countdown';
+        if (swBtn) {
+          const target = mode === 'vertex' ? 'ultra' : 'vertex';
+          swBtn.dataset.target = target;
+          swBtn.disabled = sw.status === 'switching' || (target === 'vertex' && (!st.configured || !st.credentialsExist || c.cashAlert));
+          swBtn.textContent = sw.status === 'countdown' ? ('立即切换 (' + sw.remainingSec + 's)')
+            : sw.status === 'switching' ? '正在无黑框重启…'
+            : (target === 'vertex' ? '一键切 Vertex 赠金' : '一键切回 Ultra 订阅');
+        }
+        const msgEl = $('qp-stats-msg');
+        if (msgEl) {
+          if (sw.message) {
+            msgEl.dataset.err = String(sw.status === 'error');
+            msgEl.textContent = sw.message;
+          } else if (c.cashAlert) {
+            msgEl.dataset.err = 'true';
+            msgEl.textContent = '警告：检测到非赠金现金支出 ' + fmtUsd(c.netCashCostUsd) + '！';
+          } else if (st.diagnostics) {
+            const dg = st.diagnostics;
+            msgEl.dataset.err = 'false';
+            msgEl.textContent = '体检结果：App=' + (dg.appExeFound ? 'OK' : '缺') + ' · Node=' + (dg.nodeExeFound ? 'OK' : '缺') + ' · agy CLI=' + (dg.agyUsageOk ? 'OK' : '异常') + ' · SA=' + (dg.saValid ? 'OK' : '无效') + ' · BigQuery=' + dg.bqStatus + ' · enableAdc=' + dg.configEnableAdc;
+          } else {
+            msgEl.dataset.err = 'false';
+            msgEl.textContent = '';
+          }
+        }
+      }
+
+      function fillForm(cfg) {
+        if (!cfg || cfgLoaded) return;
+        cfgLoaded = true;
+        const setVal = (id, v) => { const el = $(id); if (el) el.value = v ?? ''; };
+        const setChk = (id, v) => { const el = $(id); if (el) el.checked = Boolean(v); };
+        setVal('qp-cfg-project', cfg.projectId);
+        setVal('qp-cfg-billing', cfg.billingAccountId);
+        setVal('qp-cfg-dataset', cfg.datasetId);
+        setVal('qp-cfg-sa', cfg.credentialsPath);
+        setVal('qp-cfg-mrem', cfg.monthlyBaselineRemainingUsd);
+        setVal('qp-cfg-mdate', cfg.monthlyBaselineDate);
+        setVal('qp-cfg-trem', cfg.trialBaselineRemainingUsd);
+        setVal('qp-cfg-texp', cfg.trialExpiryDate);
+        setVal('qp-cfg-floor', cfg.safetyFloorUsd);
+        setVal('qp-cfg-warn', cfg.warnThresholdPct);
+        setVal('qp-cfg-cd', cfg.countdownSec);
+        setChk('qp-cfg-auto', cfg.autoSwitchOnZero);
+        setChk('qp-cfg-block3p', cfg.blockThirdPartyInVertex);
+        setChk('qp-cfg-future', cfg.includeFutureMonthlyInTarget);
+        setChk('qp-cfg-toast', cfg.toastNotifications);
+      }
+
+      function readForm() {
+        const val = (id) => $(id)?.value ?? '';
+        const chk = (id) => Boolean($(id)?.checked);
+        return {
+          projectId: val('qp-cfg-project'),
+          billingAccountId: val('qp-cfg-billing'),
+          datasetId: val('qp-cfg-dataset'),
+          credentialsPath: val('qp-cfg-sa'),
+          monthlyBaselineRemainingUsd: Number(val('qp-cfg-mrem')),
+          monthlyBaselineDate: val('qp-cfg-mdate'),
+          trialBaselineRemainingUsd: Number(val('qp-cfg-trem')),
+          trialExpiryDate: val('qp-cfg-texp'),
+          safetyFloorUsd: Number(val('qp-cfg-floor')),
+          warnThresholdPct: Number(val('qp-cfg-warn')),
+          countdownSec: Number(val('qp-cfg-cd')),
+          autoSwitchOnZero: chk('qp-cfg-auto'),
+          blockThirdPartyInVertex: chk('qp-cfg-block3p'),
+          includeFutureMonthlyInTarget: chk('qp-cfg-future'),
+          toastNotifications: chk('qp-cfg-toast'),
+        };
+      }
+
+      async function pollPilot() {
+        try {
+          const res = await postApi('/api/quota-pilot/state', {}, AbortSignal.timeout(5000));
+          if (!res) return;
+          const data = await res.json();
+          if (data?.state) renderState(data.state);
+          if (data?.config) fillForm(data.config);
+        } catch {}
+      }
+
+      $('qp-btn-refresh')?.addEventListener('click', async () => {
+        if ($('qp-stats-msg')) $('qp-stats-msg').textContent = '正在刷新 Ultra 额度与 BigQuery 账单…';
+        try { await postApi('/api/quota-pilot/action', { type: 'refresh' }, AbortSignal.timeout(20000)); } catch {}
+        await pollPilot();
+      });
+      $('qp-btn-diag')?.addEventListener('click', async () => {
+        if ($('qp-stats-msg')) $('qp-stats-msg').textContent = '正在执行环境体检…';
+        try { await postApi('/api/quota-pilot/action', { type: 'diagnostics' }, AbortSignal.timeout(20000)); } catch {}
+        await pollPilot();
+      });
+      $('qp-btn-switch')?.addEventListener('click', async () => {
+        const mode = latestState?.activeMode === 'vertex' ? 'ultra' : 'vertex';
+        const type = latestState?.switchState?.status === 'countdown' ? 'switchNow' : 'switch';
+        try { await postApi('/api/quota-pilot/action', { type, mode }, AbortSignal.timeout(8000)); } catch {}
+        await pollPilot();
+      });
+      $('qp-btn-cancel')?.addEventListener('click', async () => {
+        try { await postApi('/api/quota-pilot/action', { type: 'cancelSwitch' }, AbortSignal.timeout(5000)); } catch {}
+        await pollPilot();
+      });
+
+      async function saveConfig(andTest) {
+        const msg = $('qp-cfg-msg');
+        if (msg) { msg.dataset.err = 'false'; msg.textContent = '正在保存…'; }
+        try {
+          const res = await postApi('/api/quota-pilot/config', readForm(), AbortSignal.timeout(8000));
+          const saved = await res.json();
+          if (saved?.state) renderState(saved.state);
+          if (andTest) {
+            if (msg) msg.textContent = '已保存，正在测试 BigQuery 与 agy CLI…';
+            const r2 = await postApi('/api/quota-pilot/action', { type: 'diagnostics' }, AbortSignal.timeout(20000));
+            const d2 = await r2.json();
+            const dg = d2?.diagnostics;
+            if (msg && dg) {
+              msg.dataset.err = String(dg.bqStatus === 'error' || !dg.saValid);
+              msg.textContent = '保存并体检完成：SA=' + (dg.saValid ? '有效' : '无效') + ' · BigQuery=' + dg.bqStatus + (dg.bqTable ? (' (' + dg.bqTable + ')') : '') + (dg.bqError ? (' · ' + dg.bqError) : '') + ' · agy CLI=' + (dg.agyUsageOk ? 'OK' : '未测通');
+            }
+          } else if (msg) {
+            msg.textContent = '本机配置已保存（不会提交到 Git）。';
+          }
+          await pollPilot();
+        } catch (err) {
+          if (msg) { msg.dataset.err = 'true'; msg.textContent = '保存失败: ' + (err?.message || err); }
+        }
+      }
+      $('qp-cfg-save')?.addEventListener('click', () => void saveConfig(false));
+      $('qp-cfg-test')?.addEventListener('click', () => void saveConfig(true));
+
+      window.__agyQuotaPilotSync = (st, cfg) => {
+        if (st) renderState(st);
+        if (cfg) fillForm(cfg);
+      };
+    })();
+`;

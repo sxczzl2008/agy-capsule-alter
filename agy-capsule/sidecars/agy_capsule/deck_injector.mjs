@@ -20,6 +20,7 @@ import { readCloudTrajectory } from './cloud_telemetry.mjs';
 import { classifyQuotaFailure, createQuotaScheduler } from './quota_scheduler.mjs';
 import { createPresentation, getPresentationScript } from './ui.mjs';
 import { createUsagePresentation } from './usage_ui.mjs';
+import { QUOTA_PILOT_CSS, QUOTA_PILOT_HTML, bindQuotaPilotUi, renderQuotaPilotUi } from './quota_pilot_ui.mjs';
 
 const { escapeHtml, appearance, cacheView, contextBreakdown, quotaView, quotaStaleNote, makeRingSvg } = createPresentation();
 
@@ -1078,6 +1079,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
         #deck-metrics-strip .dk-item-label { order: var(--agy-order-label, 0); }
         #deck-metrics-strip .dk-item-k { order: var(--agy-order-value, 1); }
         #deck-metrics-strip .dk-item-pct { order: var(--agy-order-percent, 2); }
+        ${QUOTA_PILOT_CSS}
       </style>
 
       ${childAnchor ? '<span class="dk-pill" data-el="childModel" hidden></span>' : ''}
@@ -1148,6 +1150,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
         </button>
         <div class="dk-pop dk-quota-pop" data-el="quotaPop"></div>
       </div>
+      ${QUOTA_PILOT_HTML}
       <!-- Optional Usage Capsule + Popover -->
       <div class="dk-grp" data-el="grpUsage" hidden>
         <button type="button" class="dk-pill dk-pill-usage" aria-expanded="false">
@@ -1444,6 +1447,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
       updGet('copy-diagnostics')?.addEventListener('click', (e) => { e.stopPropagation(); void copyUpdateFailure('diagnostics'); });
       updGet('copy-prompt')?.addEventListener('click', (e) => { e.stopPropagation(); void copyUpdateFailure('prompt'); });
     }
+    bindQuotaPilotUi(root);
     const usageUi = createUsagePresentation(presentation.formatTokens, presentation.escapeHtml);
     const usageState = root._usageState = {
       ui: usageUi, scale: 'day', period: 'day', anchor: null, calendarOpen: false, calendarCursor: null,
@@ -1765,6 +1769,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
   const alerts = presentation.renderAlerts(root, { ...d.contextData, requestError: d.requestError, turnQueue: d.turnQueue }, d.prefs, labels, now, cancelBtnVisible || !!d.turnQueue?.hasPendingPlanner);
   const showQuotaCapsule = d.prefs?.showQuotaCapsule !== false;
   root.querySelector('[data-el="grpQuota"]').hidden = !showQuotaCapsule || (!!childAnchor && !sideFooter) || d.cloudPaygo || d.hideQuota;
+  const pilotCapsuleVisible = renderQuotaPilotUi(root, d.pilotState, Boolean(childAnchor));
   const grpUsage = root.querySelector('[data-el="grpUsage"]');
   const showUsageCapsule = !(!!childAnchor && !sideFooter) && d.prefs?.showUsageCapsule === true;
   if (grpUsage) {
@@ -2229,7 +2234,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
     };
 
     const compactCls = root.dataset.preferWkOnly === '1' ? 'dk-hide-5h' : 'dk-hide-wk';
-    const modeClasses = ['dk-hide-speed', 'dk-hide-usage', 'dk-hide-wk', 'dk-hide-5h', 'dk-hide-qval', 'dk-hide-cval', 'dk-hide-quota', 'dk-hide-error-label', 'dk-hide-update-label', 'dk-hide-ctx', 'dk-hide-all'];
+    const modeClasses = ['dk-hide-speed', 'dk-hide-usage', 'dk-hide-pilot-detail', 'dk-hide-wk', 'dk-hide-5h', 'dk-hide-qval', 'dk-hide-cval', 'dk-hide-quota', 'dk-hide-error-label', 'dk-hide-update-label', 'dk-hide-ctx', 'dk-hide-all'];
     const modes = [
       { classes: [], compress: '' },
       ...(showPillCacheHit ? [{ classes: [], compress: '' }] : []),
@@ -2237,15 +2242,16 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
       // Keep it collapsed through ALL capsule stages, never alternate priorities.
       ...(turbo ? [{ classes: [], compress: '' }] : []),
       { classes: ['dk-hide-speed'], compress: '' },
-      ...(showUsageCapsule ? [{ classes: ['dk-hide-usage'], compress: '' }] : []),
-      ...((alerts.visible || updateCapsuleVisible) ? [{ classes: ['dk-hide-usage', 'dk-hide-error-label', 'dk-hide-update-label'], compress: '' }] : []),
-      { classes: [compactCls, 'dk-hide-usage', 'dk-hide-error-label', 'dk-hide-update-label'], compress: '' },
-      { classes: [compactCls, 'dk-hide-usage', 'dk-hide-qval', 'dk-hide-error-label', 'dk-hide-update-label'], compress: '' },
-      { classes: [compactCls, 'dk-hide-usage', 'dk-hide-qval', 'dk-hide-error-label', 'dk-hide-update-label', 'dk-hide-cval'], compress: '' },
-      { classes: [compactCls, 'dk-hide-usage', 'dk-hide-qval', 'dk-hide-error-label', 'dk-hide-update-label', 'dk-hide-cval'], compress: 'soft' },
-      { classes: [compactCls, 'dk-hide-usage', 'dk-hide-qval', 'dk-hide-error-label', 'dk-hide-update-label', 'dk-hide-cval'], compress: 'hard' },
-      { classes: ['dk-hide-usage', 'dk-hide-cval', 'dk-hide-quota', 'dk-hide-error-label', 'dk-hide-update-label'], compress: 'hard' },
-      ...((alerts.visible || updateCapsuleVisible) ? [{ classes: ['dk-hide-usage', 'dk-hide-ctx', 'dk-hide-quota', 'dk-hide-error-label', 'dk-hide-update-label'], compress: 'hard' }] : []),
+      ...(pilotCapsuleVisible ? [{ classes: ['dk-hide-pilot-detail'], compress: '' }] : []),
+      ...(showUsageCapsule ? [{ classes: ['dk-hide-pilot-detail', 'dk-hide-usage'], compress: '' }] : []),
+      ...((alerts.visible || updateCapsuleVisible) ? [{ classes: ['dk-hide-pilot-detail', 'dk-hide-usage', 'dk-hide-error-label', 'dk-hide-update-label'], compress: '' }] : []),
+      { classes: ['dk-hide-pilot-detail', compactCls, 'dk-hide-usage', 'dk-hide-error-label', 'dk-hide-update-label'], compress: '' },
+      { classes: ['dk-hide-pilot-detail', compactCls, 'dk-hide-usage', 'dk-hide-qval', 'dk-hide-error-label', 'dk-hide-update-label'], compress: '' },
+      { classes: ['dk-hide-pilot-detail', compactCls, 'dk-hide-usage', 'dk-hide-qval', 'dk-hide-error-label', 'dk-hide-update-label', 'dk-hide-cval'], compress: '' },
+      { classes: ['dk-hide-pilot-detail', compactCls, 'dk-hide-usage', 'dk-hide-qval', 'dk-hide-error-label', 'dk-hide-update-label', 'dk-hide-cval'], compress: 'soft' },
+      { classes: ['dk-hide-pilot-detail', compactCls, 'dk-hide-usage', 'dk-hide-qval', 'dk-hide-error-label', 'dk-hide-update-label', 'dk-hide-cval'], compress: 'hard' },
+      { classes: ['dk-hide-pilot-detail', 'dk-hide-usage', 'dk-hide-cval', 'dk-hide-quota', 'dk-hide-error-label', 'dk-hide-update-label'], compress: 'hard' },
+      ...((alerts.visible || updateCapsuleVisible) ? [{ classes: ['dk-hide-pilot-detail', 'dk-hide-usage', 'dk-hide-ctx', 'dk-hide-quota', 'dk-hide-error-label', 'dk-hide-update-label'], compress: 'hard' }] : []),
       { classes: ['dk-hide-all'], compress: '' },
     ];
 
@@ -2544,6 +2550,7 @@ function toView(d) {
     staleNote, quotaHtml,
     usageData: d.usageData ?? null,
     updateState: d.updateState ?? null,
+    pilotState: d.pilotState ?? null,
     instanceTs: INSTANCE_TS,
   };
 }
@@ -2625,6 +2632,9 @@ function installRuntime(owner, hash) {
   let updateCapsuleState = { state: null, sig: '' };
   let pendingUpdateAction = null;
   let pendingUpdateActionRev = 0;
+  let pilotCapsuleState = { state: null, sig: '' };
+  let pendingPilotAction = null;
+  let pendingPilotActionRev = 0;
   let disposed = false;
   let manualQuotaRefreshSeq = 0;
   let activeQuotaEntry = null;
@@ -2671,6 +2681,12 @@ function installRuntime(owner, hash) {
     pendingUpdateActionRev += 1;
   };
   window.__agyCapsuleUpdateAction = dispatchUpdateAction;
+  const dispatchPilotAction = (action) => {
+    if (disposed || !action || typeof action !== 'object') return;
+    pendingPilotAction = action;
+    pendingPilotActionRev += 1;
+  };
+  window.__agyCapsulePilotAction = dispatchPilotAction;
   const bubbleColors = createBubbleColorRuntime(BUBBLE_COLOR_PRESETS, BUBBLE_COLOR_CSS);
   const timeline = createTimelineRuntime(TIMELINE_CSS);
   const launchPanel = createLaunchPanelRuntime(LAUNCH_PANEL_CSS, findMainFooters);
@@ -2786,7 +2802,7 @@ function installRuntime(owner, hash) {
         const paused = entry.data.useComposerQuota ? Boolean(sample?.paused) : entry.data.quotaPaused === true;
         pageMount(toView({ ...(entry.data.useComposerQuota ? { ...entry.data, quotaGroups: sample?.groups ?? [],
           quotaStaleAt: sample?.stale && sample.at > 0 ? sample.at : null, quotaPaused: paused,
-          hideQuota: !paused && !sample?.groups.length } : entry.data), usageData: usageCapsuleState.data, updateState: updateCapsuleState.state }),
+          hideQuota: !paused && !sample?.groups.length } : entry.data), usageData: usageCapsuleState.data, updateState: updateCapsuleState.state, pilotState: pilotCapsuleState.state }),
           null, { footer: entry.footer, primary: entry.primary });
         window.__agyCapsuleCleanup = cleanupAllMain;
       }
@@ -2870,6 +2886,8 @@ function installRuntime(owner, hash) {
         usage: { sig: usageCapsuleState.sig },
         update: { sig: updateCapsuleState.sig },
         updateAction: pendingUpdateAction ? { rev: pendingUpdateActionRev, action: pendingUpdateAction } : null,
+        pilot: { sig: pilotCapsuleState.sig },
+        pilotAction: pendingPilotAction ? { rev: pendingPilotActionRev, action: pendingPilotAction } : null,
         contextEstimate: primaryMeta.contextEstimate,
         ...(opts?.includeQuota && { quotaSnapshot: quotas.read() }),
         conversationId: primaryEntry?.conversationId || '',
@@ -2946,6 +2964,19 @@ function installRuntime(owner, hash) {
       sync(true);
       return true;
     },
+    ackPilotAction(caller, rev) {
+      if (caller < owner) return 'superseded';
+      if (caller !== owner || disposed) return false;
+      if (rev === pendingPilotActionRev) pendingPilotAction = null;
+      return true;
+    },
+    applyPilotState(nextState, sig, caller) {
+      if (caller < owner) return 'superseded';
+      if (caller !== owner || disposed) return false;
+      pilotCapsuleState = { state: nextState && typeof nextState === 'object' ? nextState : null, sig: String(sig || '') };
+      sync(true);
+      return true;
+    },
     readCloudTelemetry(caller, path, convId) {
       if (caller < owner) return 'superseded';
       if (caller !== owner || disposed || path !== location.pathname || !convId) return false;
@@ -2992,6 +3023,9 @@ function installRuntime(owner, hash) {
       if (window.__agyCapsuleUpdateAction === dispatchUpdateAction) {
         delete window.__agyCapsuleUpdateAction;
       }
+      if (window.__agyCapsulePilotAction === dispatchPilotAction) {
+        delete window.__agyCapsulePilotAction;
+      }
       bubbleColors.dispose();
       timeline.dispose();
       launchPanel.dispose();
@@ -3012,8 +3046,8 @@ function installRuntime(owner, hash) {
 }
 
 export function buildRuntimeBundle(owner = INSTANCE_TS, readBilling) {
-  const functions = [toView, createUsagePresentation, findMainFooters, findFooterLeft, conversationIdOf, readCompactionEstimate, findSubagentAnchors, resolveInheritedLabel, readPickerState, readAgentState, renderAgentEntry, createMotionThemes, motionThemes, createUpstreamEffort, effortEffects, mountEffortBar, mountOrchestratorSwitch, createBubbleColorRuntime, createTimelineRuntime, createLaunchPanelRuntime, createBgWallpaperRuntime, createInputPetRuntime, syncModelPicker, readCloudTrajectory, classifyQuotaFailure, createQuotaScheduler, createQuotaSnapshot, readComposerQuota, pageMount, installRuntime].map(fn => fn.toString()).join('\n');
-  const effortBar = `const EFFORT_BAR_CSS=${JSON.stringify(EFFORT_BAR_CSS)};const AGENT_ENTRY_CSS=${JSON.stringify(AGENT_ENTRY_CSS)};const BUBBLE_COLOR_CSS=${JSON.stringify(BUBBLE_COLOR_CSS)};const BUBBLE_COLOR_PRESETS=${JSON.stringify(BUBBLE_COLOR_PRESETS)};const TIMELINE_CSS=${JSON.stringify(TIMELINE_CSS)};const LAUNCH_PANEL_CSS=${JSON.stringify(LAUNCH_PANEL_CSS)};const BG_WALLPAPER_CSS=${JSON.stringify(BG_WALLPAPER_CSS)};const INPUT_PET_CSS=${JSON.stringify(INPUT_PET_CSS)};const PET_SPRITE_SVG=${JSON.stringify(PET_SPRITE_SVG)};`;
+  const functions = [toView, createUsagePresentation, findMainFooters, findFooterLeft, conversationIdOf, readCompactionEstimate, findSubagentAnchors, resolveInheritedLabel, readPickerState, readAgentState, renderAgentEntry, createMotionThemes, motionThemes, createUpstreamEffort, effortEffects, mountEffortBar, mountOrchestratorSwitch, createBubbleColorRuntime, createTimelineRuntime, createLaunchPanelRuntime, createBgWallpaperRuntime, createInputPetRuntime, bindQuotaPilotUi, renderQuotaPilotUi, syncModelPicker, readCloudTrajectory, classifyQuotaFailure, createQuotaScheduler, createQuotaSnapshot, readComposerQuota, pageMount, installRuntime].map(fn => fn.toString()).join('\n');
+  const effortBar = `const EFFORT_BAR_CSS=${JSON.stringify(EFFORT_BAR_CSS)};const AGENT_ENTRY_CSS=${JSON.stringify(AGENT_ENTRY_CSS)};const BUBBLE_COLOR_CSS=${JSON.stringify(BUBBLE_COLOR_CSS)};const BUBBLE_COLOR_PRESETS=${JSON.stringify(BUBBLE_COLOR_PRESETS)};const TIMELINE_CSS=${JSON.stringify(TIMELINE_CSS)};const LAUNCH_PANEL_CSS=${JSON.stringify(LAUNCH_PANEL_CSS)};const BG_WALLPAPER_CSS=${JSON.stringify(BG_WALLPAPER_CSS)};const INPUT_PET_CSS=${JSON.stringify(INPUT_PET_CSS)};const PET_SPRITE_SVG=${JSON.stringify(PET_SPRITE_SVG)};const QUOTA_PILOT_CSS=${JSON.stringify(QUOTA_PILOT_CSS)};const QUOTA_PILOT_HTML=${JSON.stringify(QUOTA_PILOT_HTML)};`;
   const source = getPresentationScript() + '\n' + effortBar + '\nconst readBillingMode=' + (readBilling?.toString() || 'null') + ';\n' + functions;
   const hash = createHash('sha256').update(source).digest('hex').slice(0, 16);
   const code = `(()=>{const INSTANCE_TS=${Number(owner)};if(globalThis.__agyCapsuleDeck?.owner>INSTANCE_TS)return 'superseded';${source}\nconst {escapeHtml,appearance,cacheView,contextBreakdown,quotaView,quotaStaleNote,makeRingSvg}=globalThis.__agyCapsulePresentation;\nreturn installRuntime(INSTANCE_TS,${JSON.stringify(hash)});})()`;
@@ -3331,6 +3365,12 @@ export function startDeckInjector(inspect, options = {}) {
             if (acked === 'superseded') return await supersede();
             if (stopped) break;
           }
+          if (state.pilotAction?.action && typeof state.pilotAction.action === 'object') {
+            try { options.onPilotAction?.(state.pilotAction.action); } catch {}
+            const acked = await run(`globalThis.__agyCapsuleDeck?.ackPilotAction(${owner},${Number(state.pilotAction.rev) || 0})??false`);
+            if (acked === 'superseded') return await supersede();
+            if (stopped) break;
+          }
           const childIds = Array.isArray(state.subagentIds) ? state.subagentIds.filter(id => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)) : [];
           const panes = Array.isArray(state.panes)
             ? state.panes
@@ -3428,6 +3468,15 @@ export function startDeckInjector(inspect, options = {}) {
             const sig = upd?.sig || '';
             if ((state.update?.sig || '') !== sig) {
               const applied = await run(`globalThis.__agyCapsuleDeck?.applyUpdateState(${JSON.stringify(upd?.state ?? null)},${JSON.stringify(sig)},${owner})??false`);
+              if (applied === 'superseded') return await supersede();
+            }
+          }
+          if (options.readPilotState) {
+            const pilot = await Promise.resolve().then(() => options.readPilotState()).catch(() => null);
+            if (stopped) break;
+            const sig = pilot?.sig || '';
+            if ((state.pilot?.sig || '') !== sig) {
+              const applied = await run(`globalThis.__agyCapsuleDeck?.applyPilotState(${JSON.stringify(pilot?.state ?? null)},${JSON.stringify(sig)},${owner})??false`);
               if (applied === 'superseded') return await supersede();
             }
           }
