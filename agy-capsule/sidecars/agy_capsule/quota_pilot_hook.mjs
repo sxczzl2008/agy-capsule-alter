@@ -29,7 +29,13 @@ export function evaluateHookEvent(input = {}, {
 } = {}) {
   const cfg = normalizePilotConfig(config || {});
   const hookEvent = String(input?.hookEventName || '');
-  const inVertex = String(env?.AGY_ADC_AUTH || '').toLowerCase() === 'true' || state?.activeMode === 'vertex';
+  const adcEnvOn = String(env?.AGY_ADC_AUTH || '').toLowerCase() === 'true';
+  // Fail-closed carve-out ONLY for our stripped-ADC Ultra 3P thinking translator child process:
+  // requires explicit marker AND zero ADC env vars so Vertex billing is never exposed.
+  const isStrippedUltra3pTranslator = env?.AGY_ALTER_ULTRA_3P_TRANSLATOR === '1'
+    && !adcEnvOn
+    && !String(env?.GOOGLE_APPLICATION_CREDENTIALS || '').trim();
+  const inVertex = !isStrippedUltra3pTranslator && (adcEnvOn || state?.activeMode === 'vertex');
   const nextMemo = { warned: { ...(memo?.warned || {}) }, lastAutoSwitchAt: Number(memo?.lastAutoSwitchAt || 0) };
 
   if (hookEvent === 'PreInvocation') {

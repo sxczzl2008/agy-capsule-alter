@@ -1,9 +1,14 @@
-// Clean-room MIT thinking-text translation backend with strict 4-tier cascade:
-// 1) OpenAI-compatible API Key (SSE) -> 2) gemini-cli (stream-json) -> 3) Local Strata (SSE) -> 4) Free (Google GTX + MyMemory)
+// Clean-room MIT thinking-text translation backend with strict 5-tier cascade:
+// 1) Antigravity 3P Ultra quota via persistent agy stream-json (Claude Sonnet 5.5 Low)
+// 2) OpenAI-compatible API Key (SSE)
+// 3) gemini-cli (stream-json, kept ready for future repair)
+// 4) Local Strata (SSE, <think>-stripped)
+// 5) Free (Google GTX + MyMemory)
 // Runs exclusively in Node sidecar: zero CORS/CSP issues, zero API key exposure to renderer DOM.
 
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { ALTER_DATA_DIR, THINKING_CASCADE_ORDER } from './alter_config.mjs';
@@ -12,6 +17,9 @@ export const DEFAULT_TR_CACHE_PATH = join(ALTER_DATA_DIR, 'alter-tr-cache.json')
 const MAX_MEMORY_CACHE = 320;
 const MAX_DISK_CACHE = 500;
 const MAX_CONCURRENT = 2;
+const AGY_3P_IDLE_MS = 180_000;
+const AGY_3P_MAX_TURNS = 30;
+const AGY_3P_TURN_TIMEOUT_MS = 28_000;
 
 const SYSTEM_PROMPT = [
   'You are a concise technical translator translating AI internal reasoning notes into natural Simplified Chinese (简体中文).',
@@ -19,9 +27,11 @@ const SYSTEM_PROMPT = [
   '1. Output ONLY the translated Chinese text. No explanations, no prefixes, no markdown fences.',
   '2. Keep placeholder tokens like ⟪C0⟫, ⟪L0⟫, ⟪B0⟫ completely unchanged (exact symbols, letters, and digits).',
   '3. Preserve paragraph line breaks and technical identifiers accurately.',
+  '4. Do NOT invoke any tools or read any files.',
 ].join('\n');
 
 export const ENGINE_LABELS = Object.freeze({
+  'agy-3p': 'AGY 3P (Claude)',
   openai: 'OpenAI',
   'gemini-cli': 'Gemini CLI',
   strata: 'Strata',
@@ -42,6 +52,25 @@ export function stripReasoningTags(text) {
   const openIdx = out.search(/<think>/i);
   if (openIdx >= 0) out = out.slice(0, openIdx);
   return out.replace(/^\s+/, '');
+}
+
+export function resolveAgyCliCommand(env = process.env, exists = existsSync) {
+  if (process.platform === 'win32') {
+    const localAppData = env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local');
+    const candidate = join(localAppData, 'agy', 'bin', 'agy.exe');
+    if (exists(candidate)) return candidate;
+    return 'agy.exe';
+  }
+  return 'agy';
+}
+
+export function buildStrippedUltra3pEnv(env = process.env) {
+  const childEnv = { ...env };
+  delete childEnv.AGY_ADC_AUTH;
+  delete childEnv.GOOGLE_APPLICATION_CREDENTIALS;
+  childEnv.AGY_ALTER_ULTRA_3P_TRANSLATOR = '1';
+  childEnv.TERM = 'dumb';
+  return childEnv;
 }
 
 export function resolveGeminiCliCommand(env = process.env, exists = existsSync) {
@@ -92,6 +121,247 @@ function splitForFreeTranslate(text, maxChunk = 1400) {
   }
   if (buf) parts.push(buf);
   return parts;
+}
+
+export function createAgy3pWorker({
+  spawnImpl = spawn,
+  env = process.env,
+  exists = existsSync,
+  idleMs = AGY_3P_IDLE_MS,
+  maxTurns = AGY_3P_MAX_TURNS,
+  turnTimeoutMs = AGY_3P_TURN_TIMEOUT_MS,
+} = {}) {
+  let child = null;
+  let activeModel = '';
+  let conversationId = '';
+  let turnsCompleted = 0;
+  let stdoutBuf = '';
+  let stderrBuf = '';
+  let idleTimer = null;
+  let activeTurn = null;
+  let queue = Promise.resolve();
+  let lastUsage = null;
+  const cleanedIds = new Set();
+
+  const cleanupConversation = (convId) => {
+    if (!convId || cleanedIds.has(convId)) return;
+    cleanedIds.add(convId);
+    if (cleanedIds.size > 64) {
+      const first = cleanedIds.values().next().value;
+      cleanedIds.delete(first);
+    }
+    try {
+      const cmd = resolveAgyCliCommand(env, exists);
+      const cleaner = spawnImpl(cmd, ['conversations', 'clean', '--yes', convId], {
+        env: buildStrippedUltra3pEnv(env),
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+      cleaner.unref?.();
+    } catch {}
+  };
+
+  const clearIdleTimer = () => {
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+  };
+
+  const teardown = (reasonErr = null, { forceKill = false } = {}) => {
+    clearIdleTimer();
+    const proc = child;
+    const convToClean = conversationId;
+    child = null;
+    activeModel = '';
+    conversationId = '';
+    turnsCompleted = 0;
+    stdoutBuf = '';
+    if (activeTurn) {
+      const turn = activeTurn;
+      activeTurn = null;
+      turn.reject(reasonErr || new Error('agy-3p worker closed'));
+    }
+    if (proc) {
+      try { proc.stdin?.end(); } catch {}
+      if (forceKill) {
+        try { proc.kill('SIGTERM'); } catch {}
+      }
+    }
+    if (convToClean) {
+      // Delay slightly when gracefully ending stdin so CLI finishes flushing DB before clean.
+      const t = setTimeout(() => cleanupConversation(convToClean), forceKill ? 250 : 600);
+      t.unref?.();
+    }
+  };
+
+  const armIdleTimer = () => {
+    clearIdleTimer();
+    if (!child || activeTurn) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      if (!activeTurn && child) teardown(null, { forceKill: false });
+    }, idleMs);
+    idleTimer.unref?.();
+  };
+
+  const handleStdoutLine = (line) => {
+    const trimmed = line.trim();
+    if (!trimmed || !trimmed.startsWith('{')) return;
+    let ev;
+    try { ev = JSON.parse(trimmed); } catch { return; }
+
+    if (ev.event === 'init' && typeof ev.conversation_id === 'string' && ev.conversation_id) {
+      conversationId = ev.conversation_id;
+      return;
+    }
+    if (ev.event === 'step_update') {
+      const su = ev.step_update;
+      if (su?.conversation_id && !conversationId) conversationId = su.conversation_id;
+      if (activeTurn && su?.step_type === 'agent_response' && typeof su.text_delta === 'string' && su.text_delta) {
+        activeTurn.accum += su.text_delta;
+        activeTurn.onChunk?.(su.text_delta);
+      }
+      return;
+    }
+    if (ev.event === 'result') {
+      const res = ev.result || {};
+      if (res.conversation_id && !conversationId) conversationId = res.conversation_id;
+      if (res.usage) lastUsage = res.usage;
+      const turn = activeTurn;
+      activeTurn = null;
+      if (!turn) return;
+      if (res.status === 'SUCCESS') {
+        const finalOut = stripReasoningTags(res.response || turn.accum).trim();
+        if (!finalOut) {
+          turn.reject(new Error('agy-3p empty response'));
+        } else {
+          turnsCompleted += 1;
+          turn.resolve({ text: finalOut, usage: res.usage || null, conversationId });
+        }
+      } else {
+        const errMsg = res.error || res.status || 'agy-3p error';
+        turn.reject(new Error(String(errMsg).slice(0, 200)));
+      }
+    }
+  };
+
+  const ensureProcess = (model) => {
+    if (child && activeModel === model && turnsCompleted < maxTurns) return child;
+    if (child) teardown(null, { forceKill: false });
+
+    const cmd = resolveAgyCliCommand(env, exists);
+    const args = [
+      '--model', model,
+      '--effort', 'low',
+      '--disable-slash-commands',
+      '--input-format', 'stream-json',
+      '--output-format', 'stream-json',
+    ];
+    stderrBuf = '';
+    stdoutBuf = '';
+    turnsCompleted = 0;
+    conversationId = '';
+    activeModel = model;
+
+    const proc = spawnImpl(cmd, args, {
+      env: buildStrippedUltra3pEnv(env),
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    child = proc;
+
+    proc.stdout?.on('data', chunk => {
+      if (child !== proc) return;
+      stdoutBuf += chunk.toString('utf8');
+      const lines = stdoutBuf.split(/\r?\n/);
+      stdoutBuf = lines.pop() ?? '';
+      for (const line of lines) handleStdoutLine(line);
+    });
+    proc.stderr?.on('data', chunk => {
+      if (child !== proc) return;
+      if (stderrBuf.length < 4000) stderrBuf += chunk.toString('utf8');
+    });
+    proc.on('error', err => {
+      if (child === proc) teardown(err, { forceKill: true });
+    });
+    proc.on('close', code => {
+      if (child === proc) {
+        if (stdoutBuf.trim()) handleStdoutLine(stdoutBuf);
+        const reason = stderrBuf.trim().split(/\r?\n/).find(l => /error|auth|quota|limit|not found|denied/i.test(l))
+          || `agy-3p exited (${code})`;
+        teardown(new Error(reason.slice(0, 200)), { forceKill: false });
+      }
+    });
+    return proc;
+  };
+
+  const runTurn = ({ model, text, signal, onChunk }) => {
+    if (signal?.aborted) return Promise.reject(new Error('aborted'));
+    const execute = () => new Promise((resolveTurn, rejectTurn) => {
+      if (signal?.aborted) return rejectTurn(new Error('aborted'));
+      clearIdleTimer();
+      let proc;
+      try {
+        proc = ensureProcess(model);
+      } catch (err) {
+        return rejectTurn(err);
+      }
+
+      const isFirstTurn = turnsCompleted === 0;
+      const content = isFirstTurn
+        ? `${SYSTEM_PROMPT}\n\nTranslate the following reasoning note into Simplified Chinese only:\n\n${text}`
+        : `Translate into Simplified Chinese only (no tools, keep ⟪C#⟫/⟪L#⟫ exact):\n\n${text}`;
+
+      let settled = false;
+      const finish = (err, val) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener?.('abort', onAbort);
+        if (err) rejectTurn(err);
+        else resolveTurn(val);
+        if (child && turnsCompleted >= maxTurns) {
+          teardown(null, { forceKill: false });
+        } else {
+          armIdleTimer();
+        }
+      };
+
+      const onAbort = () => {
+        if (activeTurn?.resolve === resolveWrap) activeTurn = null;
+        teardown(new Error('aborted'), { forceKill: true });
+        finish(new Error('aborted'));
+      };
+      signal?.addEventListener?.('abort', onAbort, { once: true });
+
+      const timer = setTimeout(() => {
+        if (activeTurn?.resolve === resolveWrap) activeTurn = null;
+        teardown(new Error('agy-3p timeout'), { forceKill: true });
+        finish(new Error('agy-3p timeout'));
+      }, turnTimeoutMs);
+      timer.unref?.();
+
+      const resolveWrap = (val) => finish(null, val);
+      const rejectWrap = (err) => finish(err);
+      activeTurn = { accum: '', onChunk, resolve: resolveWrap, reject: rejectWrap };
+
+      try {
+        proc.stdin.write(JSON.stringify({ event: 'user', message: { content } }) + '\n');
+      } catch (err) {
+        activeTurn = null;
+        teardown(err, { forceKill: true });
+        finish(err);
+      }
+    });
+
+    const next = queue.then(execute, execute);
+    queue = next.catch(() => {});
+    return next;
+  };
+
+  return {
+    runTurn,
+    getStats: () => ({ alive: Boolean(child), model: activeModel, turnsCompleted, conversationId, lastUsage }),
+    dispose: () => teardown(null, { forceKill: true }),
+  };
 }
 
 async function streamOpenAiCompatible({ url, apiKey, model, text, extraBody, signal, onChunk, fetchImpl }) {
@@ -298,10 +568,12 @@ export function createAlterTranslateBackend(options = {}) {
   const exists = options.exists || existsSync;
   const cachePath = options.cachePath === null ? null : (options.cachePath || DEFAULT_TR_CACHE_PATH);
   const now = options.now || Date.now;
+  const agy3pWorker = options.agy3pWorker || createAgy3pWorker({ spawnImpl, env, exists });
 
   const memCache = new Map();
   const inFlightControllers = new Map();
   const tierState = {
+    'agy-3p': { cooldownUntil: 0, lastError: '', lastOkAt: 0 },
     openai: { cooldownUntil: 0, lastError: '', lastOkAt: 0 },
     'gemini-cli': { cooldownUntil: 0, lastError: '', lastOkAt: 0 },
     strata: { cooldownUntil: 0, lastError: '', lastOkAt: 0 },
@@ -420,6 +692,27 @@ export function createAlterTranslateBackend(options = {}) {
     }
 
     try {
+      if (tier === 'agy-3p') {
+        if (cfg.thinkingAgy3pEnabled === false) {
+          st.lastError = '已手动关闭';
+          trace.push({ tier, status: 'skipped', reason: '已手动关闭 AGY 3P 层' });
+          return null;
+        }
+        const model = String(cfg.thinkingAgy3pModel || 'claude-sonnet-5-5-low').trim() || 'claude-sonnet-5-5-low';
+        const res = await agy3pWorker.runTurn({ model, text, signal, onChunk });
+        st.lastError = '';
+        st.lastOkAt = now();
+        st.cooldownUntil = 0;
+        trace.push({
+          tier,
+          status: 'ok',
+          ms: now() - t0,
+          model,
+          cacheReadTokens: res.usage?.cache_read_tokens ?? 0,
+        });
+        return { text: res.text, engine: 'agy-3p', model };
+      }
+
       if (tier === 'openai') {
         const apiKey = String(cfg.thinkingOpenAiApiKey || '').trim();
         if (!apiKey) {
@@ -501,8 +794,8 @@ export function createAlterTranslateBackend(options = {}) {
       }
       const msg = String(err?.message || err).slice(0, 180);
       st.lastError = msg;
-      const isHardAuth = /IneligibleTierError|UNSUPPORTED_CLIENT|ENOENT|HTTP 401|HTTP 403/i.test(msg);
-      const cooldownMs = tier === 'free' ? 10_000 : (isHardAuth ? 180_000 : 45_000);
+      const isHardStop = /IneligibleTierError|UNSUPPORTED_CLIENT|ENOENT|HTTP 401|HTTP 403|quota|limit|resource_exhausted|429|authentication required/i.test(msg);
+      const cooldownMs = tier === 'free' ? 10_000 : (isHardStop ? 180_000 : 45_000);
       st.cooldownUntil = now() + cooldownMs;
       trace.push({ tier, status: 'error', reason: msg, ms: now() - t0 });
       return null;
@@ -632,7 +925,8 @@ export function createAlterTranslateBackend(options = {}) {
       const st = tierState[tier];
       const cooldownSec = st.cooldownUntil > t ? Math.ceil((st.cooldownUntil - t) / 1000) : 0;
       let readyHint = '就绪';
-      if (tier === 'openai' && !String(cfg.thinkingOpenAiApiKey || '').trim()) readyHint = '未填 Key（自动顺延）';
+      if (tier === 'agy-3p' && cfg.thinkingAgy3pEnabled === false) readyHint = '已关闭';
+      else if (tier === 'openai' && !String(cfg.thinkingOpenAiApiKey || '').trim()) readyHint = '未填 Key（自动顺延）';
       else if (cooldownSec > 0) readyHint = `冷却 ${cooldownSec}s`;
       else if (st.lastError) readyHint = st.lastError;
       return {
@@ -650,11 +944,12 @@ export function createAlterTranslateBackend(options = {}) {
       lastEngineLabel: ENGINE_LABELS[lastEngine] || '',
       lastAt,
       cacheSize: memCache.size,
+      agy3pWorker: agy3pWorker.getStats?.() || null,
       tiers,
     };
   };
 
-  const testPipeline = async (sampleText = 'Checking `alter_config.mjs` and verifying the fallback cascade.') => {
+  const testPipeline = async (sampleText = 'Checking ⟪C0⟫ and verifying the 5-tier fallback cascade.') => {
     const ctrl = new AbortController();
     const t0 = now();
     try {
@@ -684,6 +979,7 @@ export function createAlterTranslateBackend(options = {}) {
       try { ctrl.abort(); } catch {}
     }
     inFlightControllers.clear();
+    agy3pWorker.dispose?.();
   };
 
   return {

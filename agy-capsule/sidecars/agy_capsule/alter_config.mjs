@@ -7,7 +7,7 @@ export const DEFAULT_ALTER_CONFIG_PATH = join(ALTER_DATA_DIR, 'alter-workbench-c
 
 export const NAV_MODES = Object.freeze(['timeline', 'outline', 'both', 'off']);
 export const THINKING_DISPLAY_MODES = Object.freeze(['immersive', 'bilingual', 'original']);
-export const THINKING_CASCADE_ORDER = Object.freeze(['openai', 'gemini-cli', 'strata', 'free']);
+export const THINKING_CASCADE_ORDER = Object.freeze(['agy-3p', 'openai', 'gemini-cli', 'strata', 'free']);
 
 export const DEFAULT_ALTER_CONFIG = Object.freeze({
   hostPerfEnabled: true,
@@ -25,6 +25,8 @@ export const DEFAULT_ALTER_CONFIG = Object.freeze({
   thinkingTranslateEnabled: false,
   thinkingDisplayMode: 'immersive',
   thinkingDebounceMs: 450,
+  thinkingAgy3pEnabled: true,
+  thinkingAgy3pModel: 'claude-sonnet-5-5-low',
   thinkingOpenAiBaseUrl: '',
   thinkingOpenAiApiKey: '',
   thinkingOpenAiModel: 'gpt-4o-mini',
@@ -73,6 +75,8 @@ export function normalizeAlterConfig(raw = {}) {
     thinkingTranslateEnabled: r.thinkingTranslateEnabled === true,
     thinkingDisplayMode,
     thinkingDebounceMs: clampInt(r.thinkingDebounceMs, 150, 3000, DEFAULT_ALTER_CONFIG.thinkingDebounceMs),
+    thinkingAgy3pEnabled: r.thinkingAgy3pEnabled !== false,
+    thinkingAgy3pModel: cleanStr(r.thinkingAgy3pModel, DEFAULT_ALTER_CONFIG.thinkingAgy3pModel, 120) || DEFAULT_ALTER_CONFIG.thinkingAgy3pModel,
     thinkingOpenAiBaseUrl: cleanStr(r.thinkingOpenAiBaseUrl, DEFAULT_ALTER_CONFIG.thinkingOpenAiBaseUrl, 512),
     thinkingOpenAiApiKey: cleanStr(r.thinkingOpenAiApiKey, DEFAULT_ALTER_CONFIG.thinkingOpenAiApiKey, 512),
     thinkingOpenAiModel: cleanStr(r.thinkingOpenAiModel, DEFAULT_ALTER_CONFIG.thinkingOpenAiModel, 160) || DEFAULT_ALTER_CONFIG.thinkingOpenAiModel,

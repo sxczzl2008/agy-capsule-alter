@@ -67,7 +67,7 @@ export const ALTER_SIDEBAR_SETTINGS_HTML = `
       <div class="alt-msg" id="alt-wb-msg"></div>
     </div>
 
-    <div class="settings-scope">思考正文实时中译（Alter · 默认关闭，4 级降级链）</div>
+    <div class="settings-scope">思考正文实时中译（Alter · 默认关闭，5 级降级链）</div>
     <div class="alt-card" id="alt-tr-card">
       <div class="alt-row">
         <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;cursor:pointer;">
@@ -79,28 +79,42 @@ export const ALTER_SIDEBAR_SETTINGS_HTML = `
           <button type="button" class="alt-seg-btn" data-tr-mode="original" aria-pressed="false">仅原文</button>
         </div>
       </div>
-      <div class="alt-hint">仅作用于展开后的思考正文，绝不翻译侧栏标题与工具步骤；自动保护代码块与 <code>file://#L</code> 跳链。优先级：<strong>1. OpenAI API → 2. Gemini CLI → 3. 本机 Strata → 4. Free 机翻</strong>。</div>
+      <div class="alt-hint">仅作用于展开后的思考正文，绝不翻译侧栏标题与工具步骤；自动保护代码块与 <code>file://#L</code> 跳链。优先级：<strong>1. AGY 3P (Claude) → 2. OpenAI API → 3. Gemini CLI → 4. 本机 Strata → 5. Free 机翻</strong>。</div>
       <div class="alt-tiers" id="alt-tr-tiers">
-        <span class="alt-tier-pill" data-tier="openai">1. OpenAI</span>
-        <span class="alt-tier-pill" data-tier="gemini-cli">2. Gemini CLI</span>
-        <span class="alt-tier-pill" data-tier="strata">3. Strata</span>
-        <span class="alt-tier-pill" data-tier="free">4. Free</span>
+        <span class="alt-tier-pill" data-tier="agy-3p">1. AGY 3P (Claude)</span>
+        <span class="alt-tier-pill" data-tier="openai">2. OpenAI</span>
+        <span class="alt-tier-pill" data-tier="gemini-cli">3. Gemini CLI</span>
+        <span class="alt-tier-pill" data-tier="strata">4. Strata</span>
+        <span class="alt-tier-pill" data-tier="free">5. Free</span>
+      </div>
+      <div class="alt-inline" style="margin-top:2px;">
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;cursor:pointer;">
+          <input id="alt-tr-agy3p-enabled" type="checkbox" checked /> 启用 1. Antigravity 3P 闲置额度（常驻复用吃满缓存，强制走 Ultra 绝不碰 Vertex 赠金）
+        </label>
       </div>
       <div class="alt-grid">
         <label class="alt-field">
-          <span>1. OpenAI API BaseURL（留空默认官方）</span>
+          <span>1. AGY 3P 模型（最省默认 Sonnet Low）</span>
+          <select id="alt-tr-agy3p-model">
+            <option value="claude-sonnet-5-5-low">claude-sonnet-5-5-low（推荐）</option>
+            <option value="claude-sonnet-5-5-medium">claude-sonnet-5-5-medium</option>
+            <option value="claude-opus-5-5-low">claude-opus-5-5-low</option>
+          </select>
+        </label>
+        <label class="alt-field">
+          <span>2. OpenAI API BaseURL（留空默认官方）</span>
           <input id="alt-tr-oai-url" type="text" placeholder="https://api.openai.com/v1" autocomplete="off" />
         </label>
         <label class="alt-field">
-          <span>1. OpenAI 模型</span>
+          <span>2. OpenAI 模型</span>
           <input id="alt-tr-oai-model" type="text" placeholder="gpt-4o-mini" autocomplete="off" />
         </label>
         <label class="alt-field">
-          <span>1. OpenAI API Key（仅存本机，不进渲染 DOM）</span>
+          <span>2. OpenAI API Key（仅存本机，不进渲染 DOM）</span>
           <input id="alt-tr-oai-key" type="password" placeholder="输入新 Key 保存；留空保留已存 Key" autocomplete="off" />
         </label>
         <label class="alt-field">
-          <span>2. Gemini CLI 备选模型</span>
+          <span>3. Gemini CLI 备选模型（保留待修）</span>
           <input id="alt-tr-gcli-model" type="text" placeholder="gemini-2.5-flash-lite" autocomplete="off" />
         </label>
         <label class="alt-field">
@@ -111,13 +125,13 @@ export const ALTER_SIDEBAR_SETTINGS_HTML = `
       <div class="alt-inline">
         <button type="button" class="alt-btn alt-btn--primary" id="alt-tr-save">保存翻译配置</button>
         <button type="button" class="alt-btn" id="alt-tr-clear-key">清除 OpenAI Key</button>
-        <button type="button" class="alt-btn" id="alt-tr-test">测试 4 级降级链</button>
+        <button type="button" class="alt-btn" id="alt-tr-test">测试 5 级降级链</button>
         <button type="button" class="alt-btn" id="alt-tr-clear-cache">清空译文缓存 (<span id="alt-tr-cache-cnt">0</span>)</button>
       </div>
 
       <div class="alt-strata-box" id="alt-strata-box">
         <div class="alt-row" style="margin-bottom:6px;">
-          <span class="alt-label">3. 本机 Strata 一键启停与显存控制</span>
+          <span class="alt-label">4. 本机 Strata 一键启停与显存控制</span>
           <span class="alt-tier-pill" id="alt-strata-pill">待检测…</span>
         </div>
         <div class="alt-inline" style="margin-top:0;">
@@ -178,11 +192,13 @@ export const ALTER_SIDEBAR_SCRIPT = `
         });
 
         setChk('alt-tr-enabled', cfg.thinkingTranslateEnabled);
+        setChk('alt-tr-agy3p-enabled', cfg.thinkingAgy3pEnabled !== false);
         setChk('alt-tr-strata-autostart', cfg.thinkingStrataAutoStart);
         const trMode = cfg.thinkingDisplayMode || 'immersive';
         document.querySelectorAll('#alt-tr-mode-seg [data-tr-mode]').forEach((btn) => {
           btn.setAttribute('aria-pressed', String(btn.dataset.trMode === trMode));
         });
+        setInput('alt-tr-agy3p-model', cfg.thinkingAgy3pModel || 'claude-sonnet-5-5-low');
         setInput('alt-tr-oai-url', cfg.thinkingOpenAiBaseUrl || '');
         setInput('alt-tr-oai-model', cfg.thinkingOpenAiModel || 'gpt-4o-mini');
         setInput('alt-tr-gcli-model', cfg.thinkingGeminiCliModel || 'gemini-2.5-flash-lite');
@@ -331,6 +347,7 @@ export const ALTER_SIDEBAR_SCRIPT = `
         ['alt-floor', 'scrollFloorHealEnabled', 'alt-wb-msg'],
         ['alt-clip', 'overlayScrollbarClipEnabled', 'alt-wb-msg'],
         ['alt-tr-enabled', 'thinkingTranslateEnabled', 'alt-tr-msg'],
+        ['alt-tr-agy3p-enabled', 'thinkingAgy3pEnabled', 'alt-tr-msg'],
         ['alt-tr-strata-autostart', 'thinkingStrataAutoStart', 'alt-tr-msg'],
       ];
       for (const [id, key, msgId] of chkMap) {
@@ -351,12 +368,18 @@ export const ALTER_SIDEBAR_SCRIPT = `
         });
       });
 
+      $('alt-tr-agy3p-model')?.addEventListener('change', (ev) => {
+        void saveAlterPatch({ thinkingAgy3pModel: String(ev.target.value || 'claude-sonnet-5-5-low') }, 'alt-tr-msg');
+      });
+
       $('alt-strata-model')?.addEventListener('change', (ev) => {
         void saveAlterPatch({ thinkingStrataModelKey: String(ev.target.value || '') }, 'alt-tr-msg');
       });
 
       $('alt-tr-save')?.addEventListener('click', () => {
         const patch = {
+          thinkingAgy3pEnabled: Boolean($('alt-tr-agy3p-enabled')?.checked),
+          thinkingAgy3pModel: $('alt-tr-agy3p-model')?.value || 'claude-sonnet-5-5-low',
           thinkingOpenAiBaseUrl: $('alt-tr-oai-url')?.value || '',
           thinkingOpenAiModel: $('alt-tr-oai-model')?.value || 'gpt-4o-mini',
           thinkingGeminiCliModel: $('alt-tr-gcli-model')?.value || 'gemini-2.5-flash-lite',
@@ -377,7 +400,7 @@ export const ALTER_SIDEBAR_SCRIPT = `
       });
 
       $('alt-tr-test')?.addEventListener('click', async () => {
-        setMsg('alt-tr-msg', '正在按优先级测试 1.OpenAI → 2.Gemini CLI → 3.Strata → 4.Free …', false);
+        setMsg('alt-tr-msg', '正在按优先级测试 1.AGY 3P → 2.OpenAI → 3.Gemini CLI → 4.Strata → 5.Free …', false);
         try {
           const res = await postApi('/api/alter/translate-test', {}, AbortSignal.timeout(30_000));
           const data = await res.json();

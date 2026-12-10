@@ -14,9 +14,12 @@ import {
   sanitizeAlterConfigForClient,
 } from '../agy-capsule/sidecars/agy_capsule/alter_config.mjs';
 import {
+  buildStrippedUltra3pEnv,
+  createAgy3pWorker,
   createAlterTranslateBackend,
   stripReasoningTags,
 } from '../agy-capsule/sidecars/agy_capsule/alter_translate_backend.mjs';
+import { evaluateHookEvent } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_hook.mjs';
 import {
   ALTER_THINKING_OVERLAY_CSS,
   createAlterThinkingOverlayRuntime,
@@ -250,7 +253,9 @@ test('Slice 2 config defaults OFF, pure Chinese view, and masks OpenAI API Key',
     const init = store.read();
     assert.equal(init.thinkingTranslateEnabled, false);
     assert.equal(init.thinkingDisplayMode, 'immersive');
-    assert.deepEqual(THINKING_CASCADE_ORDER, ['openai', 'gemini-cli', 'strata', 'free']);
+    assert.equal(init.thinkingAgy3pEnabled, true);
+    assert.equal(init.thinkingAgy3pModel, 'claude-sonnet-5-5-low');
+    assert.deepEqual(THINKING_CASCADE_ORDER, ['agy-3p', 'openai', 'gemini-cli', 'strata', 'free']);
 
     store.update({ thinkingOpenAiApiKey: 'sk-test-secret-9876', thinkingDisplayMode: 'bilingual' });
     const afterOtherPatch = store.update({ thinkingTranslateEnabled: true });
@@ -269,15 +274,123 @@ test('Slice 2 config defaults OFF, pure Chinese view, and masks OpenAI API Key',
   }
 });
 
-test('Slice 2 strict 4-tier cascade: OpenAI -> gemini-cli -> Strata -> Free + cache', async () => {
+test('Slice 2 persistent agy-3p worker reuses 1 process across turns, strips ADC env, cleans temp chat, and respects Vertex hook guardrail', async () => {
+  const spawns = [];
+  const cleanups = [];
+  const fakeSpawn = (cmd, args, opts) => {
+    if (args[0] === 'conversations' && args[1] === 'clean') {
+      cleanups.push({ cmd, args, env: opts.env });
+      return { unref() {} };
+    }
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    let turnNum = 0;
+    let initSent = false;
+    child.stdin = {
+      write(chunk) {
+        const msg = JSON.parse(String(chunk).trim());
+        assert.equal(msg.event, 'user');
+        turnNum++;
+        queueMicrotask(() => {
+          if (!initSent) {
+            initSent = true;
+            child.stdout.emit('data', Buffer.from(JSON.stringify({ event: 'init', conversation_id: 'conv-3p-temp-1' }) + '\n'));
+          }
+          const reply = turnNum === 1 ? '第一段译文 ⟪C0⟫。' : '第二段缓存命中译文。';
+          child.stdout.emit('data', Buffer.from(JSON.stringify({
+            event: 'step_update',
+            step_update: { step_type: 'agent_response', state: 'ACTIVE', text_delta: reply },
+          }) + '\n'));
+          child.stdout.emit('data', Buffer.from(JSON.stringify({
+            event: 'result',
+            result: {
+              conversation_id: 'conv-3p-temp-1',
+              status: 'SUCCESS',
+              response: reply + '\n',
+              usage: { input_tokens: turnNum === 1 ? 28700 : 120, cache_read_tokens: turnNum === 1 ? 0 : 28600 },
+            },
+          }) + '\n'));
+        });
+      },
+      end() { queueMicrotask(() => child.emit('close', 0)); },
+    };
+    child.kill = () => { queueMicrotask(() => child.emit('close', 0)); };
+    spawns.push({ cmd, args, env: opts.env });
+    return child;
+  };
+
+  const dirtyEnv = { AGY_ADC_AUTH: 'true', GOOGLE_APPLICATION_CREDENTIALS: 'C:\\secret.json', PATH: 'x' };
+  const stripped = buildStrippedUltra3pEnv(dirtyEnv);
+  assert.equal('AGY_ADC_AUTH' in stripped, false);
+  assert.equal('GOOGLE_APPLICATION_CREDENTIALS' in stripped, false);
+  assert.equal(stripped.AGY_ALTER_ULTRA_3P_TRANSLATOR, '1');
+
+  // Verify Vertex hook guardrail: desktop Vertex STILL blocks Claude; stripped translator allowed; marker+ADC still blocked
+  const vertexState = { activeMode: 'vertex' };
+  const blockedDesktop = evaluateHookEvent({ hookEventName: 'PreInvocation', modelName: 'claude-sonnet-5-5-low' }, {
+    env: { AGY_ADC_AUTH: 'true' },
+    state: vertexState,
+  });
+  assert.equal(blockedDesktop.output.terminationBehavior, 'terminate');
+
+  const blockedTampered = evaluateHookEvent({ hookEventName: 'PreInvocation', modelName: 'claude-sonnet-5-5-low' }, {
+    env: { AGY_ALTER_ULTRA_3P_TRANSLATOR: '1', AGY_ADC_AUTH: 'true' },
+    state: vertexState,
+  });
+  assert.equal(blockedTampered.output.terminationBehavior, 'terminate');
+
+  const allowedStripped = evaluateHookEvent({ hookEventName: 'PreInvocation', modelName: 'claude-sonnet-5-5-low' }, {
+    env: stripped,
+    state: vertexState,
+  });
+  assert.equal(allowedStripped.output.terminationBehavior, undefined);
+
+  const worker = createAgy3pWorker({ spawnImpl: fakeSpawn, env: dirtyEnv, exists: () => false });
+  const r1 = await worker.runTurn({ model: 'claude-sonnet-5-5-low', text: 'First paragraph ⟪C0⟫.' });
+  const r2 = await worker.runTurn({ model: 'claude-sonnet-5-5-low', text: 'Second paragraph.' });
+  assert.equal(spawns.length, 1); // persistent process reused!
+  assert.equal(spawns[0].env.AGY_ADC_AUTH, undefined);
+  assert.equal(spawns[0].env.GOOGLE_APPLICATION_CREDENTIALS, undefined);
+  assert.equal(r1.text, '第一段译文 ⟪C0⟫。');
+  assert.equal(r2.text, '第二段缓存命中译文。');
+  assert.equal(r2.usage.cache_read_tokens, 28600);
+
+  worker.dispose();
+  await new Promise(r => setTimeout(r, 320));
+  assert.equal(cleanups.length, 1);
+  assert.deepEqual(cleanups[0].args, ['conversations', 'clean', '--yes', 'conv-3p-temp-1']);
+});
+
+test('Slice 2 strict 5-tier cascade: AGY 3P -> OpenAI -> gemini-cli -> Strata -> Free + cache', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-tr-be-'));
   const cachePath = join(dir, 'cache.json');
+  const failingAgy3p = { runTurn: async () => { throw new Error('3p quota exhausted'); }, dispose() {}, getStats: () => null };
   try {
-    // 1) Tier 1 OpenAI succeeds via SSE
+    // 0) Tier 1 AGY 3P succeeds directly without touching OpenAI/gemini-cli/Strata/Free
+    {
+      const be = createAlterTranslateBackend({
+        cachePath: null,
+        getConfig: () => ({ thinkingAgy3pEnabled: true, thinkingAgy3pModel: 'claude-sonnet-5-5-low' }),
+        agy3pWorker: {
+          runTurn: async ({ onChunk }) => { onChunk?.('3P 译文。'); return { text: '3P 译文。', usage: { cache_read_tokens: 28000 } }; },
+          dispose() {},
+          getStats: () => ({ alive: true }),
+        },
+        fetch: () => { throw new Error('should not call OpenAI/Free when AGY 3P succeeds'); },
+      });
+      const res = await be.translate({ text: 'Translate via idle 3P quota.' });
+      assert.equal(res.engine, 'agy-3p');
+      assert.equal(res.text, '3P 译文。');
+      be.dispose();
+    }
+
+    // 1) Tier 1 fails -> Tier 2 OpenAI succeeds via SSE
     {
       let calledUrl = '';
       const be = createAlterTranslateBackend({
         cachePath,
+        agy3pWorker: failingAgy3p,
         getConfig: () => ({ thinkingOpenAiApiKey: 'sk-live-1', thinkingOpenAiBaseUrl: 'https://api.example.test/v1', thinkingOpenAiModel: 'gpt-4o-mini' }),
         fetch: async (url) => {
           calledUrl = url;
@@ -298,10 +411,11 @@ test('Slice 2 strict 4-tier cascade: OpenAI -> gemini-cli -> Strata -> Free + ca
       be.dispose();
     }
 
-    // 2) Tier 1 fails -> Tier 2 gemini-cli succeeds via stream-json
+    // 2) Tier 1 + 2 fail -> Tier 3 gemini-cli succeeds via stream-json
     {
       const be = createAlterTranslateBackend({
         cachePath: null,
+        agy3pWorker: failingAgy3p,
         getConfig: () => ({ thinkingOpenAiApiKey: 'sk-bad', thinkingGeminiCliModel: 'gemini-2.5-flash-lite' }),
         fetch: async () => ({ ok: false, status: 401, text: async () => 'bad key' }),
         spawn: makeFakeSpawn(0, [
@@ -314,15 +428,16 @@ test('Slice 2 strict 4-tier cascade: OpenAI -> gemini-cli -> Strata -> Free + ca
       const res = await be.translate({ text: 'Reading config and verifying.' });
       assert.equal(res.engine, 'gemini-cli');
       assert.equal(res.text, '读取配置并验证。');
-      assert.equal(res.trace[0].tier, 'openai');
-      assert.equal(res.trace[0].status, 'error');
+      assert.equal(res.trace[0].tier, 'agy-3p');
+      assert.equal(res.trace[1].tier, 'openai');
       be.dispose();
     }
 
-    // 3) Tier 1 skipped + Tier 2 IneligibleTierError -> Tier 3 Strata succeeds & strips <think>
+    // 3) Tier 1 + 2 + 3 fail -> Tier 4 Strata succeeds & strips <think>
     {
       const be = createAlterTranslateBackend({
         cachePath: null,
+        agy3pWorker: failingAgy3p,
         getConfig: () => ({ thinkingOpenAiApiKey: '', thinkingStrataModelKey: 'huihui' }),
         strataBridge: {
           resolveReadyEndpoint: async () => ({ key: 'huihui', model: 'huihui-qwen', endpoint: 'http://127.0.0.1:18081/v1' }),
@@ -344,11 +459,12 @@ test('Slice 2 strict 4-tier cascade: OpenAI -> gemini-cli -> Strata -> Free + ca
       be.dispose();
     }
 
-    // 4) Tier 1, 2, 3 all unavailable -> Tier 4 Free GTX fallback + cache hit on second call
+    // 4) Tier 1..4 all unavailable -> Tier 5 Free GTX fallback + cache hit on second call
     {
       let gtxCalls = 0;
       const be = createAlterTranslateBackend({
         cachePath: null,
+        agy3pWorker: failingAgy3p,
         getConfig: () => ({ thinkingOpenAiApiKey: '' }),
         strataBridge: { resolveReadyEndpoint: async () => null },
         spawn: makeFakeSpawn(1, [], 'IneligibleTierError: UNSUPPORTED_CLIENT'),
@@ -559,9 +675,10 @@ test('Slice 2 runtime bundle compiles cleanly and sidebar HTML exposes thinking-
   assert.match(bundle.code, /createAlterThinkingOverlayRuntime/);
   assert.match(bundle.code, /onAlterBridgeEvent/);
 
-  assert.equal(PANEL_VERSION, 188);
+  assert.equal(PANEL_VERSION, 189);
   const html = createSidebarHtml({ version: '1.8.0', releasesUrl: 'https://example.test' });
   assert.match(html, /alt-tr-enabled/);
+  assert.match(html, /alt-tr-agy3p-model/);
   assert.match(html, /alt-strata-start/);
-  assert.match(html, /测试 4 级降级链/);
+  assert.match(html, /测试 5 级降级链/);
 });
