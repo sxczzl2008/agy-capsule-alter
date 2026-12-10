@@ -13,9 +13,13 @@
 
 ## 相比原版的核心新增功能
 
-### 1. 「赠金领航」底栏胶囊与三态无黑框一键切换（Ultra ↔ Vertex ↔ Gemini API）
-- **输入框底栏线路胶囊与浮层**：在原版配额胶囊右侧新增独立线路胶囊（`Ultra` / `Vertex` / `API`），直观显示当前生效线路、GCP 赠金余量与 Ultra 0–20% 预警态；浮层内直接提供 **Ultra / Vertex / Gemini API** 三态切换按钮。
-- **跨模式 Ultra 实时监控**：即使桌面端运行在 GCP Vertex AI（ADC）或个人 Gemini API（BYOK）模式下，后台仍通过剥离 `AGY_ADC_AUTH` 的 `agy usage --json` 持续监测 Ultra 的 5h/周额度与重置倒计时，并在回满后提醒回切。
+### 1. 「赠金领航」底栏胶囊与三态无黑框一键切换（订阅方案 ↔ Vertex ↔ Gemini API）
+- **动态识别实际订阅方案 + 按模式严格分色归类**：通过 `GetUserStatus` 自动识别当前登录账号的真实 Google AI 方案（**Free / Plus / Pro / Ultra**，绝不写死某单一档位）；底栏胶囊、浮层、侧栏统计卡与 `/byok` 面板四端严格按可用模式分色归类，消除“订阅模式下可用赠金”的误解：
+  - **🔵 蓝色（仅 L1 订阅可用）**：当前方案的 5h / 周额度；
+  - **🟢🟠 青→琥珀渐变（Vertex / API 通用）**：本月优先赠金池（`$40`）；
+  - **🟢 纯青色（仅 L2 Vertex 可用）**：90 天 GCP 试用赠金池（`$300`）；
+  - **🟠 纯琥珀色（L3 Gemini API）**：自有预付余额池（独立监管）。
+- **跨模式订阅额度实时监控**：即使桌面端运行在 GCP Vertex AI（ADC）或个人 Gemini API（BYOK）模式下，后台仍通过剥离 `AGY_ADC_AUTH` 的 `agy usage --json` 持续监测订阅 5h/周额度与重置倒计时，并在回满后提醒回切。
 - **Windows 无黑框脱离式重启切换**：通过 `explorer.exe`（`Shell.Application` 隐藏会话）在独立桌面会话拉起纯 Node 重启器，全程零黑框闪窗、自动保留回环 CDP 参数（`--remote-debugging-port=0 --remote-debugging-address=127.0.0.1`）并清理 `config.json` 中残留的 `enableAdc: true`：
   - **切 `L1 Ultra 订阅`**：自动移除系统凭据 `antigravity.byok:gemini_api_key`，立即恢复 Ultra 5h/周额度与 Claude/GPT 模型目录（保险箱内的密钥原样保留）；
   - **切 `L2 GCP Vertex 赠金`**：自动移除系统 BYOK 凭据并以 `AGY_ADC_AUTH=true` + 服务账号 JSON 启动，优先消耗每月赠金与 90 天试用赠金；

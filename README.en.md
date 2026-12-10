@@ -9,9 +9,9 @@
 
 Designed with minimal upstream touchpoints (keeping new logic in standalone `quota_pilot_*.mjs` / `alter_*.mjs` modules and `hooks.json`, never modifying `Antigravity.exe` or `app.asar`) to support a mixed **Google AI Ultra + GCP Vertex AI Credit + Personal Gemini API (BYOK)** workflow on Windows, plus long-session workbench & thinking-translation enhancements:
 
-1. **Composer Footer "Quota Pilot" Pill & 3-Way Windowless Route Switching (`Ultra` ↔ `Vertex` ↔ `Gemini API`)**
-   - Displays the active route (`Ultra` / `Vertex` / `API`), remaining GCP credit pools, and 0–20% low-quota warning states right beside the native quota pill, with one-click 3-way route buttons inside the popover.
-   - Polls `agy usage --json` (with `AGY_ADC_AUTH` stripped) so Ultra 5h/weekly recovery countdowns stay live even while Antigravity runs in Vertex AI or Gemini API mode.
+1. **Composer Footer "Quota Pilot" Pill & 3-Way Windowless Route Switching (`Subscription` ↔ `Vertex` ↔ `Gemini API`)**
+   - Dynamically detects the logged-in Google AI subscription tier via `GetUserStatus` (**Free / Plus / Pro / Ultra**, never hardcoded) and color-codes all four resource pools by eligible route across the capsule, popover, sidebar, and `/byok` panel: **Blue** (L1 subscription 5h/weekly quota only), **Teal→Amber gradient** (monthly credit shared by Vertex & Gemini API), **Teal** (90-day GCP trial credit for Vertex only), and **Amber** (self-funded Gemini API prepay wallet).
+   - Polls `agy usage --json` (with `AGY_ADC_AUTH` stripped) so 5h/weekly recovery countdowns stay live even while Antigravity runs in Vertex AI or Gemini API mode.
    - Switches cleanly on Windows via a detached hidden Node relauncher (`explorer.exe` `Shell.Application` in Interactive Session 1), preserving loopback-only `--remote-debugging-port=0 --remote-debugging-address=127.0.0.1` and resetting stale `config.json` `enableAdc` flags:
      - **L1 Ultra / L2 Vertex**: automatically clears `antigravity.byok:gemini_api_key` from Windows Credential Manager (while keeping your encrypted keys intact in the local vault) and relaunches with or without `AGY_ADC_AUTH=true`.
      - **L3 Gemini API (BYOK)**: decrypts the selected key from the local DPAPI vault before stopping Antigravity (never passes plaintext keys in CLI arguments), writes the exact UTF-8 Windows Generic Credential (`antigravity.byok:gemini_api_key`), and relaunches.

@@ -62,7 +62,7 @@ try {
     $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     $manifest.name = $PluginDirName
     $manifest.displayName = "$PluginDirName · 赠金领航"
-    $manifest.description = "Customized fork of agy-capsule with Ultra / GCP Vertex AI / Gemini API (DPAPI Vault) 3-way detached switching, isolated /byok key vault, BigQuery credit burn tracking, 5-tier thinking translation, and workbench enhancements."
+    $manifest.description = "Customized fork of agy-capsule with dynamic plan detection, color-coded 4-pool credit & Mode A prepay balance watch, Ultra/Pro/Free ↔ Vertex ↔ Gemini API (DPAPI Vault) 3-way switching, 5-tier thinking translation, and workbench enhancements."
     [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 10) + "`n", [Text.UTF8Encoding]::new($false))
 
     # Brand deployed sidecar.json UI tab title and keep standalone node.exe if present.
