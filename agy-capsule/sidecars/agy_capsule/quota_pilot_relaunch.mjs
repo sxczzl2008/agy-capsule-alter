@@ -2,18 +2,26 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import {
+  DEFAULT_BYOK_VAULT_PATH,
+  createByokVault,
+  deleteSystemByokSecret,
+  writeSystemByokSecret,
+} from './quota_pilot_byok_vault.mjs';
 
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 function parseArgs(argv) {
-  const out = { mode: 'ultra', appExe: '', credentialsPath: '', delayMs: 0 };
+  const out = { mode: 'ultra', appExe: '', credentialsPath: '', keyId: '', vaultPath: '', delayMs: 0 };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     if (k === '--mode' && argv[i + 1]) out.mode = argv[++i];
     else if (k === '--app-exe' && argv[i + 1]) out.appExe = argv[++i];
     else if (k === '--credentials' && argv[i + 1]) out.credentialsPath = argv[++i];
+    else if (k === '--key-id' && argv[i + 1]) out.keyId = argv[++i];
+    else if (k === '--vault-path' && argv[i + 1]) out.vaultPath = argv[++i];
     else if (k === '--delay-ms' && argv[i + 1]) out.delayMs = Math.max(0, Math.min(30_000, Number(argv[++i]) || 0));
   }
   return out;
@@ -88,12 +96,34 @@ async function main() {
   const appExe = resolveAppExe(args.appExe);
   if (!existsSync(appExe)) process.exit(2);
 
+  // Decrypt selected BYOK key BEFORE stopping Antigravity so a missing/corrupt vault never kills the live app.
+  let byokSecret = '';
+  if (args.mode === 'byok') {
+    const vault = createByokVault({ vaultPath: args.vaultPath || DEFAULT_BYOK_VAULT_PATH });
+    const revealed = vault.revealSecret(args.keyId);
+    if (!revealed.ok || !revealed.secret) {
+      process.exit(3);
+    }
+    byokSecret = revealed.secret;
+  }
+
   ensureEnableAdcFalse();
   await stopAntigravityGracefully();
+
+  if (args.mode === 'byok') {
+    writeSystemByokSecret(byokSecret);
+  } else {
+    // Always remove antigravity.byok when entering Ultra or Vertex so the desktop app never locks into BYOK mode.
+    // The encrypted key remains safely stored in our local DPAPI vault.
+    try {
+      deleteSystemByokSecret();
+    } catch {}
+  }
 
   const env = { ...process.env };
   delete env.AGY_ADC_AUTH;
   delete env.ELECTRON_RUN_AS_NODE;
+  delete env.GEMINI_API_KEY;
   if (args.mode === 'vertex') {
     env.AGY_ADC_AUTH = 'true';
     if (args.credentialsPath) env.GOOGLE_APPLICATION_CREDENTIALS = args.credentialsPath;

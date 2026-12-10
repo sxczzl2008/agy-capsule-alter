@@ -118,7 +118,7 @@ export const ALTER_SIDEBAR_SETTINGS_HTML = `
           <input id="alt-tr-oai-model" type="text" placeholder="gpt-4o-mini" autocomplete="off" />
         </label>
         <label class="alt-field">
-          <span>2. OpenAI API Key（仅存本机，不进渲染 DOM）</span>
+          <span>2. OpenAI API Key（仅用于思维链中译，与主对话 Gemini API 无关；仅存本机）</span>
           <input id="alt-tr-oai-key" type="password" placeholder="输入新 Key 保存；留空保留已存 Key" autocomplete="off" />
         </label>
         <label class="alt-field">

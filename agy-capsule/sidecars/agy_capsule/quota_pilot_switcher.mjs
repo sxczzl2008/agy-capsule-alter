@@ -57,15 +57,18 @@ function psSingleQuote(str) {
   return `'${String(str || '').replace(/'/g, "''")}'`;
 }
 
-export function launchDetachedRelaunch({ mode, credentialsPath = '', delayMs = 300 } = {}) {
+export function launchDetachedRelaunch({ mode, credentialsPath = '', keyId = '', vaultPath = '', delayMs = 300 } = {}) {
   if (process.platform !== 'win32') {
     return { ok: false, error: '当前无窗口脱离切换仅支持 Windows 桌面端' };
   }
-  if (!['ultra', 'vertex'].includes(mode)) {
+  if (!['ultra', 'vertex', 'byok'].includes(mode)) {
     return { ok: false, error: `不支持的切换模式: ${mode}` };
   }
   if (mode === 'vertex' && (!credentialsPath || !existsSync(credentialsPath))) {
     return { ok: false, error: '未找到 GCP 服务账号 JSON 文件，请先在设置中配置有效路径' };
+  }
+  if (mode === 'byok' && !String(keyId || '').trim()) {
+    return { ok: false, error: '未指定 Gemini API 密钥，请先在「Gemini API 密钥」面板添加并选择密钥' };
   }
   const appExe = resolveAntigravityExe();
   if (!appExe) {
@@ -85,6 +88,10 @@ export function launchDetachedRelaunch({ mode, credentialsPath = '', delayMs = 3
   if (mode === 'vertex' && credentialsPath) {
     argTokens.push('--credentials', `"${credentialsPath}"`);
   }
+  if (mode === 'byok') {
+    argTokens.push('--key-id', `"${String(keyId).trim()}"`);
+    if (vaultPath) argTokens.push('--vault-path', `"${vaultPath}"`);
+  }
   const argString = argTokens.join(' ');
 
   // Launch through explorer.exe COM Shell.Application with showCmd=0 (SW_HIDE):
@@ -100,6 +107,10 @@ export function launchDetachedRelaunch({ mode, credentialsPath = '', delayMs = 3
         // Fallback to direct Node detached spawn if COM Shell.Application is unavailable.
         const args = [RELAUNCH_SCRIPT, '--mode', mode, '--app-exe', appExe, '--delay-ms', String(delayMs)];
         if (mode === 'vertex' && credentialsPath) args.push('--credentials', credentialsPath);
+        if (mode === 'byok') {
+          args.push('--key-id', String(keyId).trim());
+          if (vaultPath) args.push('--vault-path', vaultPath);
+        }
         const child = spawn(nodeExe, args, { detached: true, windowsHide: true, stdio: 'ignore' });
         child.unref();
       }

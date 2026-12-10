@@ -6,6 +6,7 @@ export const QUOTA_PILOT_SIDEBAR_CSS = `
     .qp-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
     .qp-badge { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, #388bfd 16%, transparent); color: #60a5fa; }
     .qp-badge[data-mode="vertex"] { background: color-mix(in srgb, #14b8a6 18%, transparent); color: #2dd4bf; }
+    .qp-badge[data-mode="byok"] { background: color-mix(in srgb, #f59e0b 18%, transparent); color: #f59e0b; }
     .qp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px; margin-bottom: 8px; }
     .qp-box { padding: 8px 9px; border-radius: 7px; background: color-mix(in srgb, var(--foreground, #ebebeb) 4%, transparent); border: 1px solid color-mix(in srgb, var(--border, rgba(142,142,147,0.22)) 70%, transparent); }
     .qp-box-k { font-size: 11px; color: var(--muted-foreground, #8e8e93); margin-bottom: 3px; }
@@ -14,6 +15,8 @@ export const QUOTA_PILOT_SIDEBAR_CSS = `
     .qp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
     .qp-btn { border: 0; border-radius: 6px; padding: 5px 10px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; color: #fff; background: #0d9488; }
     .qp-btn[data-target="ultra"] { background: #2563eb; }
+    .qp-btn[data-target="vertex"] { background: #0d9488; }
+    .qp-btn[data-target="byok"] { background: #d97706; }
     .qp-btn:disabled { opacity: .45; cursor: default; }
     .qp-btn-sub { border: 1px solid color-mix(in srgb, var(--border, rgba(142,142,147,0.34)) 90%, transparent); border-radius: 6px; padding: 4px 9px; font: inherit; font-size: 11.5px; cursor: pointer; background: transparent; color: var(--foreground, #ebebeb); }
     .qp-btn-sub:hover { background: color-mix(in srgb, var(--foreground, #ebebeb) 8%, transparent); }
@@ -59,7 +62,11 @@ export const QUOTA_PILOT_SIDEBAR_STATS_HTML = `
           </div>
         </div>
         <div class="qp-actions">
-          <button type="button" class="qp-btn" id="qp-btn-switch" data-target="vertex">一键切 Vertex 赠金</button>
+          <button type="button" class="qp-btn" id="qp-btn-ultra" data-target="ultra">切 Ultra 订阅</button>
+          <button type="button" class="qp-btn" id="qp-btn-vertex" data-target="vertex">切 Vertex 赠金</button>
+          <button type="button" class="qp-btn" id="qp-btn-byok" data-target="byok">切 Gemini API</button>
+          <button type="button" class="qp-btn-sub" id="qp-btn-byok-vault">Gemini API 密钥保险箱 →</button>
+          <button type="button" class="qp-btn-sub" id="qp-btn-now" hidden>立即切换</button>
           <button type="button" class="qp-btn-sub" id="qp-btn-cancel" hidden>取消倒计时</button>
           <span class="qp-box-s" id="qp-s-bq" style="margin-left:auto">BigQuery: --</span>
         </div>
@@ -107,11 +114,11 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
       function renderState(st) {
         if (!st) return;
         latestState = st;
-        const mode = st.activeMode === 'vertex' ? 'vertex' : 'ultra';
+        const mode = st.activeMode === 'vertex' ? 'vertex' : st.activeMode === 'byok' ? 'byok' : 'ultra';
         const badge = $('qp-mode-badge');
         if (badge) {
           badge.dataset.mode = mode;
-          badge.textContent = mode === 'vertex' ? 'L2 GCP Vertex 赠金' : 'L1 Ultra 订阅';
+          badge.textContent = mode === 'vertex' ? 'L2 GCP Vertex 赠金' : mode === 'byok' ? 'L3 Gemini API' : 'L1 Ultra 订阅';
         }
         const u = st.ultra || {};
         if ($('qp-v-ultra')) $('qp-v-ultra').textContent = u.available ? ('5h ' + (u.gemini5hPct ?? '--') + '% · 周 ' + (u.geminiWkPct ?? '--') + '%') : '暂未读取';
@@ -134,16 +141,32 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
         if ($('qp-s-bq')) $('qp-s-bq').textContent = bqLabel;
 
         const sw = st.switchState || {};
-        const swBtn = $('qp-btn-switch');
+        const byok = st.byok || {};
+        const switching = sw.status === 'switching';
         const cancelBtn = $('qp-btn-cancel');
+        const nowBtn = $('qp-btn-now');
         if (cancelBtn) cancelBtn.hidden = sw.status !== 'countdown';
-        if (swBtn) {
-          const target = mode === 'vertex' ? 'ultra' : 'vertex';
-          swBtn.dataset.target = target;
-          swBtn.disabled = sw.status === 'switching' || (target === 'vertex' && (!st.configured || !st.credentialsExist || c.cashAlert));
-          swBtn.textContent = sw.status === 'countdown' ? ('立即切换 (' + sw.remainingSec + 's)')
-            : sw.status === 'switching' ? '正在无黑框重启…'
-            : (target === 'vertex' ? '一键切 Vertex 赠金' : '一键切回 Ultra 订阅');
+        if (nowBtn) {
+          nowBtn.hidden = sw.status !== 'countdown';
+          if (sw.status === 'countdown') nowBtn.textContent = '立即切换 (' + sw.remainingSec + 's)';
+        }
+        const btnUltra = $('qp-btn-ultra');
+        const btnVertex = $('qp-btn-vertex');
+        const btnByok = $('qp-btn-byok');
+        if (btnUltra) {
+          btnUltra.disabled = switching || mode === 'ultra';
+          btnUltra.textContent = mode === 'ultra' ? '✓ L1 Ultra' : '切 Ultra';
+        }
+        if (btnVertex) {
+          btnVertex.disabled = switching || mode === 'vertex' || !st.configured || !st.credentialsExist || Boolean(c.cashAlert);
+          btnVertex.textContent = mode === 'vertex' ? '✓ L2 Vertex' : '切 Vertex 赠金';
+        }
+        if (btnByok) {
+          const sameActive = mode === 'byok' && Boolean(byok.selectedKeyId) && byok.selectedKeyId === byok.activeKeyId;
+          btnByok.disabled = switching || sameActive;
+          btnByok.textContent = mode === 'byok'
+            ? (sameActive ? ('✓ API (' + (byok.activeKeyLabel || 'BYOK') + ')') : '切换默认 API Key')
+            : (byok.keyCount > 0 ? '切 Gemini API' : '切 Gemini API (未录入)');
         }
         const msgEl = $('qp-stats-msg');
         if (msgEl) {
@@ -156,7 +179,7 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
           } else if (st.diagnostics) {
             const dg = st.diagnostics;
             msgEl.dataset.err = 'false';
-            msgEl.textContent = '体检结果：App=' + (dg.appExeFound ? 'OK' : '缺') + ' · Node=' + (dg.nodeExeFound ? 'OK' : '缺') + ' · agy CLI=' + (dg.agyUsageOk ? 'OK' : '异常') + ' · SA=' + (dg.saValid ? 'OK' : '无效') + ' · BigQuery=' + dg.bqStatus + ' · enableAdc=' + dg.configEnableAdc;
+            msgEl.textContent = '体检结果：App=' + (dg.appExeFound ? 'OK' : '缺') + ' · Node=' + (dg.nodeExeFound ? 'OK' : '缺') + ' · agy CLI=' + (dg.agyUsageOk ? 'OK' : '异常') + ' · SA=' + (dg.saValid ? 'OK' : '无效') + ' · BigQuery=' + dg.bqStatus + ' · BYOK库=' + (dg.byokVaultCount ?? 0) + '把 · enableAdc=' + dg.configEnableAdc;
           } else {
             msgEl.dataset.err = 'false';
             msgEl.textContent = '';
@@ -228,13 +251,50 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
         try { await postApi('/api/quota-pilot/action', { type: 'diagnostics' }, AbortSignal.timeout(20000)); } catch {}
         await pollPilot();
       });
-      $('qp-btn-switch')?.addEventListener('click', async () => {
-        const mode = latestState?.activeMode === 'vertex' ? 'ultra' : 'vertex';
-        const type = latestState?.switchState?.status === 'countdown' ? 'switchNow' : 'switch';
-        try { await postApi('/api/quota-pilot/action', { type, mode }, AbortSignal.timeout(8000)); } catch {}
+      let byokConfirmAt = 0;
+      async function triggerSwitch(mode, keyId = '') {
+        try { await postApi('/api/quota-pilot/action', { type: 'switch', mode, keyId }, AbortSignal.timeout(8000)); } catch {}
+        await pollPilot();
+      }
+      $('qp-btn-ultra')?.addEventListener('click', () => { byokConfirmAt = 0; void triggerSwitch('ultra'); });
+      $('qp-btn-vertex')?.addEventListener('click', () => { byokConfirmAt = 0; void triggerSwitch('vertex'); });
+      $('qp-btn-byok')?.addEventListener('click', () => {
+        const byok = latestState?.byok || {};
+        if (!byok.keyCount) {
+          const msgEl = $('qp-stats-msg');
+          if (msgEl) {
+            msgEl.dataset.err = 'true';
+            msgEl.textContent = '保险箱尚无密钥，请点右侧「Gemini API 密钥保险箱 →」或在右侧 + 菜单打开「Gemini API 密钥」独立面板录入。';
+          }
+          return;
+        }
+        const uLeft = latestState?.ultra?.available && typeof latestState?.ultra?.minGeminiPct === 'number' && latestState.ultra.minGeminiPct > 0;
+        const cLeft = Boolean(latestState?.configured && latestState?.credentialsExist && !latestState?.credits?.cashAlert && (Number(latestState?.credits?.totalRemainingUsd) || 0) > (Number(latestState?.credits?.safetyFloorUsd) || 5));
+        if (latestState?.activeMode !== 'byok' && (uLeft || cLeft) && (Date.now() - byokConfirmAt) > 10_000) {
+          byokConfirmAt = Date.now();
+          const msgEl = $('qp-stats-msg');
+          if (msgEl) {
+            msgEl.dataset.err = 'false';
+            msgEl.textContent = '提醒：Ultra / Vertex 赠金尚有余量，再点一次「切 Gemini API」确认切入个人 API 模式。';
+          }
+          return;
+        }
+        byokConfirmAt = 0;
+        void triggerSwitch('byok', byok.selectedKeyId || '');
+      });
+      $('qp-btn-byok-vault')?.addEventListener('click', () => {
+        const params = new URLSearchParams(window.location.search);
+        const tok = params.get('token') || window.sidecar?.token || '';
+        const url = '/byok?from=main' + (tok ? ('&token=' + encodeURIComponent(tok)) : '');
+        window.location.href = url;
+      });
+      $('qp-btn-now')?.addEventListener('click', async () => {
+        const sw = latestState?.switchState || {};
+        try { await postApi('/api/quota-pilot/action', { type: 'switchNow', mode: sw.targetMode, keyId: sw.targetKeyId || '' }, AbortSignal.timeout(8000)); } catch {}
         await pollPilot();
       });
       $('qp-btn-cancel')?.addEventListener('click', async () => {
+        byokConfirmAt = 0;
         try { await postApi('/api/quota-pilot/action', { type: 'cancelSwitch' }, AbortSignal.timeout(5000)); } catch {}
         await pollPilot();
       });

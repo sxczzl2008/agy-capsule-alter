@@ -29,6 +29,7 @@ import { classifyQuotaFailure, createQuotaScheduler } from './quota_scheduler.mj
 import { createQuotaExporter } from './quota_export.mjs';
 import { createSshCdpBridge } from './ssh_cdp_bridge.mjs';
 import { createQuotaPilotBackend } from './quota_pilot_backend.mjs';
+import { createByokVaultHtml } from './quota_pilot_byok_ui.mjs';
 import { createAlterConfigStore, sanitizeAlterConfigForClient } from './alter_config.mjs';
 import { createAlterStrataBridge } from './alter_strata_bridge.mjs';
 import { createAlterTranslateBackend } from './alter_translate_backend.mjs';
@@ -710,9 +711,10 @@ function savePetImage(data) {
 
 const UI_HTML = createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEASES_URL, versionRoute: VERSION_ROUTE,
   updateRoute: UPDATE_ROUTE, diagnosticSystem, desktopPet: petSupported });
+const BYOK_UI_HTML = createByokVaultHtml();
 
 const rememberCloudTelemetry = cloudTelemetryStore.set;
-export { inspectConversation, inspectUsage, readBgWallpaper, readInputPet, readLaunchPanel, saveBgWallpaper, saveLaunchWallpaper, savePetImage, UI_HTML, parseGenRow, parseUsageRow, readConversationSnapshot, readConversationTimeline, readConversationUsage, rememberCloudTelemetry };
+export { inspectConversation, inspectUsage, readBgWallpaper, readInputPet, readLaunchPanel, saveBgWallpaper, saveLaunchWallpaper, savePetImage, UI_HTML, BYOK_UI_HTML, parseGenRow, parseUsageRow, readConversationSnapshot, readConversationTimeline, readConversationUsage, rememberCloudTelemetry };
 
 const isMain = (() => {
   try {
@@ -862,6 +864,8 @@ export async function startPanel(loadSdk = () => import('sidecar_sdk'), env = pr
   const app = new SidecarApp();
   app.page('/', () => UI_HTML);
   app.page('/ui.html', () => UI_HTML);
+  app.page('/byok', () => BYOK_UI_HTML);
+  app.page('/byok.html', () => BYOK_UI_HTML);
   // A panel left open during update reads this version even on HTTP 405, then reloads.
   app.api('/api/context', () => ({ status: 405, headers: { Allow: 'POST' }, contentType: 'application/json',
     body: JSON.stringify({ uiVersion: PANEL_VERSION }) }), 'GET');
@@ -939,6 +943,13 @@ export async function startPanel(loadSdk = () => import('sidecar_sdk'), env = pr
     ...await quotaPilot.handleAction(data),
     state: quotaPilot.getState(),
   }), 'POST');
+  app.api('/api/quota-pilot/byok/state', (data) => quotaPilot.getByokPayload({ refreshSystem: data?.refreshSystem === true }), 'POST');
+  app.api('/api/quota-pilot/byok/add', (data) => quotaPilot.addByokKey(data), 'POST');
+  app.api('/api/quota-pilot/byok/select', (data) => quotaPilot.selectByokKey(data?.keyId), 'POST');
+  app.api('/api/quota-pilot/byok/rename', (data) => quotaPilot.renameByokKey(data?.keyId, data?.label), 'POST');
+  app.api('/api/quota-pilot/byok/delete', (data) => quotaPilot.deleteByokKey(data?.keyId), 'POST');
+  app.api('/api/quota-pilot/byok/import-system', (data) => quotaPilot.importSystemByokKey(data?.label), 'POST');
+  app.api('/api/quota-pilot/byok/test', async (data) => quotaPilot.testByokKey(data?.keyId), 'POST');
   app.api('/api/alter/state', () => ({
     ok: true,
     config: sanitizeAlterConfigForClient(alterConfigStore.read()),

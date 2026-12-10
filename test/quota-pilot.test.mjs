@@ -5,10 +5,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPilotConfigStore, normalizePilotConfig } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_config.mjs';
 import { classifyCreditPool, computeCreditSummary, queryBigQueryBilling } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_bq.mjs';
-import { detectActiveMode, parseAgyUsageJson } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_backend.mjs';
+import { createQuotaPilotBackend, detectActiveMode, parseAgyUsageJson } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_backend.mjs';
+import {
+  ANTIGRAVITY_BYOK_TARGET,
+  createByokVault,
+  fingerprintApiKey,
+  maskApiKey,
+} from '../agy-capsule/sidecars/agy_capsule/quota_pilot_byok_vault.mjs';
 import { evaluateHookEvent, isNativeGeminiModel } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_hook.mjs';
 import { buildRuntimeBundle } from '../agy-capsule/sidecars/agy_capsule/deck_injector.mjs';
-import { UI_HTML } from '../agy-capsule/sidecars/agy_capsule/server.mjs';
+import { BYOK_UI_HTML, UI_HTML } from '../agy-capsule/sidecars/agy_capsule/server.mjs';
 
 test('normalizePilotConfig clamps numbers, sanitizes dates, and keeps safe neutral defaults', () => {
   const def = normalizePilotConfig({});
@@ -222,14 +228,184 @@ test('PreInvocation hook emits deduplicated Ultra warning once per tier and Stop
   }
 });
 
-test('runtime bundle and sidebar HTML wire Quota Pilot cleanly without syntax errors', () => {
+test('runtime bundle, sidebar HTML, and isolated /byok vault page parse cleanly without mixing thinking translation', () => {
   const { code } = buildRuntimeBundle(123456);
   assert.match(code, /grpPilot/);
   assert.match(code, /applyPilotState/);
   assert.match(code, /ackPilotAction/);
+  assert.match(code, /btnByok/);
   // Verify generated runtime bundle parses as valid JavaScript!
   assert.doesNotThrow(() => new Function(code));
   assert.match(UI_HTML, /qp-stats-card/);
   assert.match(UI_HTML, /qp-settings-card/);
+  assert.match(UI_HTML, /qp-btn-byok-vault/);
   assert.match(UI_HTML, /\/api\/quota-pilot\/state/);
+
+  // Verify standalone /byok page has valid inline JS and zero thinking-translation controls.
+  assert.match(BYOK_UI_HTML, /Gemini API 密钥保险箱/);
+  assert.match(BYOK_UI_HTML, /\/api\/quota-pilot\/byok\/add/);
+  assert.doesNotMatch(BYOK_UI_HTML, /alt-tr-oai-key|alt-tr-card|thinkingOpenAi/);
+  const scriptMatch = BYOK_UI_HTML.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch && scriptMatch[1]);
+  assert.doesNotThrow(() => new Function(scriptMatch[1]));
+});
+
+test('BYOK vault encrypts keys, deduplicates by fingerprint, tests via header (never URL), and bridges system credentials', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'qp-byok-'));
+  let mockSystemSecret = null;
+  const mockCredBridge = {
+    readStatus: () => (mockSystemSecret
+      ? { present: true, mask: maskApiKey(mockSystemSecret), fingerprint: fingerprintApiKey(mockSystemSecret), target: ANTIGRAVITY_BYOK_TARGET }
+      : { present: false, mask: '', fingerprint: '', target: ANTIGRAVITY_BYOK_TARGET }),
+    readSecret: () => mockSystemSecret,
+    writeSecret: (secret) => {
+      mockSystemSecret = secret;
+      return { ok: true, target: ANTIGRAVITY_BYOK_TARGET, mask: maskApiKey(secret), fingerprint: fingerprintApiKey(secret) };
+    },
+    deleteSecret: () => {
+      const existed = Boolean(mockSystemSecret);
+      mockSystemSecret = null;
+      return { ok: true, existed, target: ANTIGRAVITY_BYOK_TARGET };
+    },
+  };
+  const protectFn = (s) => `mock-enc:${Buffer.from(s, 'utf8').toString('base64')}`;
+  const unprotectFn = (c) => Buffer.from(c.replace(/^mock-enc:/, ''), 'base64').toString('utf8');
+
+  let seenUrl = '';
+  let seenHeaderKey = '';
+  const fetchImpl = async (url, init) => {
+    seenUrl = String(url);
+    seenHeaderKey = String(init?.headers?.['x-goog-api-key'] || '');
+    if (seenHeaderKey.includes('INVALID')) {
+      return new Response(JSON.stringify({ error: { message: 'API key not valid.' } }), { status: 400 });
+    }
+    return new Response(JSON.stringify({ models: [{ name: 'models/gemini-2.5-flash' }, { name: 'models/gemini-2.5-pro' }] }), { status: 200 });
+  };
+
+  try {
+    const vault = createByokVault({
+      vaultPath: join(dir, 'gemini-byok-vault.json'),
+      protectFn,
+      unprotectFn,
+      credBridge: mockCredBridge,
+      fetchImpl,
+    });
+
+    const added = vault.addKey({ label: '主力 Key', apiKey: 'AIzaSyMOCK_PRIMARY_KEY_11112222' });
+    assert.equal(added.ok, true);
+    assert.equal(added.deduplicated, false);
+    assert.equal(added.key.mask, 'AIza…2222');
+    assert.equal('cipher' in added.key, false);
+
+    // Same key deduplicates cleanly
+    const dup = vault.addKey({ label: '主力 AI Studio', apiKey: 'AIzaSyMOCK_PRIMARY_KEY_11112222' });
+    assert.equal(dup.ok, true);
+    assert.equal(dup.deduplicated, true);
+    assert.equal(dup.vault.keys.length, 1);
+    assert.equal(dup.key.label, '主力 AI Studio');
+
+    // Test connectivity uses x-goog-api-key header, never URL query string
+    const tested = await vault.testKey(added.key.id);
+    assert.equal(tested.ok, true);
+    assert.equal(seenHeaderKey, 'AIzaSyMOCK_PRIMARY_KEY_11112222');
+    assert.ok(!seenUrl.includes('AIzaSyMOCK_PRIMARY_KEY_11112222'));
+    assert.match(tested.message, /gemini-2\.5-flash/);
+
+    // Inject and clear system credential
+    const inj = vault.injectKeyToSystem(added.key.id);
+    assert.equal(inj.ok, true);
+    assert.equal(mockSystemSecret, 'AIzaSyMOCK_PRIMARY_KEY_11112222');
+    const clr = vault.clearSystemKey();
+    assert.equal(clr.ok, true);
+    assert.equal(clr.existed, true);
+    assert.equal(mockSystemSecret, null);
+
+    // Import an external system key into vault
+    mockSystemSecret = 'AIzaSyMOCK_EXTERNAL_KEY_99998888';
+    const imported = vault.importSystemKey('外部导入');
+    assert.equal(imported.ok, true);
+    assert.equal(imported.vault.keys.length, 2);
+    assert.equal(imported.key.mask, 'AIza…8888');
+
+    // Rename & delete
+    const ren = vault.renameKey(imported.key.id, '备用号');
+    assert.equal(ren.ok, true);
+    assert.equal(ren.vault.keys.find(k => k.id === imported.key.id).label, '备用号');
+    const del = vault.deleteKey(imported.key.id);
+    assert.equal(del.ok, true);
+    assert.equal(del.vault.keys.length, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('3-way backend detects BYOK at boot, switches without passing plaintext key, and skips Ultra warnings in BYOK hook', async () => {
+  assert.equal(detectActiveMode({ AGY_ADC_AUTH: 'true' }, false, true), 'vertex');
+  assert.equal(detectActiveMode({}, false, true), 'byok');
+  assert.equal(detectActiveMode({}, false, false), 'ultra');
+
+  const dir = mkdtempSync(join(tmpdir(), 'qp-3way-'));
+  const protectFn = (s) => `mock-enc:${Buffer.from(s, 'utf8').toString('base64')}`;
+  const unprotectFn = (c) => Buffer.from(c.replace(/^mock-enc:/, ''), 'base64').toString('utf8');
+  const relaunchCalls = [];
+  const vault = createByokVault({
+    vaultPath: join(dir, 'vault.json'),
+    protectFn,
+    unprotectFn,
+    credBridge: {
+      readStatus: () => ({ present: false, mask: '', fingerprint: '', target: ANTIGRAVITY_BYOK_TARGET }),
+      readSecret: () => null,
+      writeSecret: () => ({ ok: true }),
+      deleteSecret: () => ({ ok: true, existed: false }),
+    },
+  });
+
+  try {
+    const backend = createQuotaPilotBackend({
+      configPath: join(dir, 'cfg.json'),
+      statePath: join(dir, 'state.json'),
+      byokVault: vault,
+      bootSystemByok: { present: false, mask: '', fingerprint: '' },
+      env: {},
+      relaunchImpl: (opts) => {
+        relaunchCalls.push(opts);
+        return { ok: true, mode: opts.mode };
+      },
+    });
+    backend.updateConfig({ countdownSec: 0 });
+    assert.equal(backend.getState().activeMode, 'ultra');
+
+    // Adding a key mid-session must NOT flip activeMode away from ultra
+    const added = backend.addByokKey({ label: '主力 API', apiKey: 'AIzaSyTHREEWAY_TEST_KEY_55556666' });
+    assert.equal(added.ok, true);
+    assert.equal(backend.getState().activeMode, 'ultra');
+    assert.equal(backend.getState().byok.keyCount, 1);
+
+    // Switching to BYOK passes only keyId + vaultPath (zero plaintext secret)
+    const sw = await backend.handleAction({ type: 'switch', mode: 'byok', immediate: true });
+    assert.equal(sw.ok, true);
+    assert.equal(relaunchCalls.length, 1);
+    assert.equal(relaunchCalls[0].mode, 'byok');
+    assert.equal(relaunchCalls[0].keyId, added.key.id);
+    assert.equal(JSON.stringify(relaunchCalls[0]).includes('AIzaSyTHREEWAY_TEST_KEY_55556666'), false);
+
+    // Hook in BYOK mode does not fire Ultra low-quota warning or Vertex auto-switch
+    const byokHookState = {
+      activeMode: 'byok',
+      ultra: { available: true, observedAt: Date.now(), minGeminiPct: 0, groups: [{ key: 'gemini', fiveHour: { pct: 0 }, weekly: { pct: 0 } }] },
+      credits: { cashAlert: false, belowSafetyFloor: false },
+    };
+    const pre = evaluateHookEvent(
+      { hookEventName: 'PreInvocation', modelName: 'gemini-4-neon', invocationNum: 0 },
+      { env: {}, config: { warnThresholdPct: 20 }, state: byokHookState, memo: {} },
+    );
+    assert.deepEqual(pre.output, {});
+    const stp = evaluateHookEvent(
+      { hookEventName: 'Stop', fullyIdle: true, terminationReason: 'ERROR', error: '429 quota exceeded' },
+      { env: {}, config: { autoSwitchOnZero: true }, state: byokHookState, memo: {} },
+    );
+    assert.equal(stp.sideEffects.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

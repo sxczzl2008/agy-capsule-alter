@@ -62,9 +62,18 @@ try {
     $sidecar.display_name = $PluginDirName
     if ($sidecar.ui_config) {
         $sidecar.ui_config.display_name = '赠金领航 (Alter)'
-        if ($sidecar.ui_config.views -and $sidecar.ui_config.views.Count -gt 0) {
-            $sidecar.ui_config.views[0].title = '赠金领航'
-        }
+        $sidecar.ui_config.views = @(
+            [ordered]@{
+                entrypoint = 'SIDECAR_UI_ENTRYPOINT_AUX_PANE'
+                path = '/'
+                title = '赠金领航'
+            },
+            [ordered]@{
+                entrypoint = 'SIDECAR_UI_ENTRYPOINT_AUX_PANE'
+                path = '/byok'
+                title = 'Gemini API 密钥'
+            }
+        )
     }
     [IO.File]::WriteAllText($sidecarPath, ($sidecar | ConvertTo-Json -Depth 10) + "`n", [Text.UTF8Encoding]::new($false))
 } finally {

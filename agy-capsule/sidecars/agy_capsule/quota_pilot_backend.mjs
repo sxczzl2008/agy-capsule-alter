@@ -22,6 +22,7 @@ import {
   resolveStandaloneNodeExe,
   sendWindowsNotification,
 } from './quota_pilot_switcher.mjs';
+import { DEFAULT_BYOK_VAULT_PATH, createByokVault } from './quota_pilot_byok_vault.mjs';
 
 const CLI_QUOTA_POLL_MS = 3 * 60 * 1000;
 const BQ_POLL_MS = 2 * 60 * 60 * 1000;
@@ -82,9 +83,10 @@ export function normalizeHostQuotaGroups(groups) {
   return out.length ? out : null;
 }
 
-export function detectActiveMode(env = process.env, cloudPaygo = false) {
+export function detectActiveMode(env = process.env, cloudPaygo = false, bootByokActive = false) {
   if (String(env?.AGY_ADC_AUTH || '').toLowerCase() === 'true') return 'vertex';
   if (cloudPaygo === true) return 'vertex';
+  if (bootByokActive === true) return 'byok';
   return 'ultra';
 }
 
@@ -112,6 +114,9 @@ function summarizeUltra(groups, observedAt, source) {
 export function createQuotaPilotBackend({
   configPath = DEFAULT_CONFIG_PATH,
   statePath = DEFAULT_STATE_PATH,
+  vaultPath = DEFAULT_BYOK_VAULT_PATH,
+  byokVault = null,
+  bootSystemByok = null,
   env = process.env,
   onChange = () => {},
   fetchImpl = fetch,
@@ -121,7 +126,19 @@ export function createQuotaPilotBackend({
   now = Date.now,
 } = {}) {
   const configStore = createPilotConfigStore(configPath);
+  const vault = byokVault || createByokVault({ vaultPath, fetchImpl, now });
   const getAccessToken = createServiceAccountTokenProvider({ fetchImpl, now });
+
+  // Antigravity locks BYOK routing at app startup; freeze the boot-time snapshot so editing the vault mid-session never falsifies activeMode.
+  const initialSysByok = bootSystemByok && typeof bootSystemByok === 'object'
+    ? { present: Boolean(bootSystemByok.present), mask: String(bootSystemByok.mask || ''), fingerprint: String(bootSystemByok.fingerprint || '') }
+    : vault.readSystemStatus();
+  const bootByok = {
+    present: Boolean(initialSysByok?.present),
+    mask: String(initialSysByok?.mask || ''),
+    fingerprint: String(initialSysByok?.fingerprint || ''),
+  };
+  let sysByok = { ...bootByok };
 
   let cloudPaygoObserved = false;
   let ultraGroups = null;
@@ -131,7 +148,7 @@ export function createQuotaPilotBackend({
   let bqBusy = false;
   let cliBusy = false;
   let lastDiagnostics = null;
-  let switchState = { status: 'idle', targetMode: '', remainingSec: 0, message: '' };
+  let switchState = { status: 'idle', targetMode: '', targetKeyId: '', targetKeyLabel: '', remainingSec: 0, message: '' };
   let switchTimer = null;
   let cliPollTimer = null;
   let bqPollTimer = null;
@@ -156,7 +173,46 @@ export function createQuotaPilotBackend({
   }
 
   function getActiveMode() {
-    return detectActiveMode(env, cloudPaygoObserved);
+    return detectActiveMode(env, cloudPaygoObserved, bootByok.present);
+  }
+
+  function buildByokSummary() {
+    const summary = vault.getSummary();
+    const selected = summary.keys.find(k => k.id === summary.selectedKeyId) || null;
+    const matchedBoot = bootByok.fingerprint
+      ? summary.keys.find(k => k.fingerprint === bootByok.fingerprint) || null
+      : null;
+    const matchedSys = sysByok.fingerprint
+      ? summary.keys.find(k => k.fingerprint === sysByok.fingerprint) || null
+      : null;
+    const pendingRelaunch = sysByok.present !== bootByok.present
+      || (sysByok.present && bootByok.present && sysByok.fingerprint !== bootByok.fingerprint);
+    return {
+      keyCount: summary.keys.length,
+      selectedKeyId: selected?.id || '',
+      selectedKeyLabel: selected?.label || '',
+      selectedKeyMask: selected?.mask || '',
+      activeKeyId: matchedBoot?.id || '',
+      activeKeyLabel: matchedBoot?.label || (bootByok.present ? `系统已存密钥 (${bootByok.mask || '••••'})` : ''),
+      activeKeyMask: matchedBoot?.mask || (bootByok.present ? bootByok.mask : ''),
+      systemCredPresent: Boolean(sysByok.present),
+      systemCredMask: sysByok.mask || '',
+      systemCredMatchedId: matchedSys?.id || '',
+      systemCredMatchedLabel: matchedSys?.label || '',
+      systemCredExternal: Boolean(sysByok.present && !matchedSys),
+      pendingRelaunch,
+    };
+  }
+
+  function refreshSystemByok() {
+    const latest = vault.readSystemStatus();
+    sysByok = {
+      present: Boolean(latest?.present),
+      mask: String(latest?.mask || ''),
+      fingerprint: String(latest?.fingerprint || ''),
+      ...(latest?.error ? { error: latest.error } : {}),
+    };
+    return sysByok;
   }
 
   function buildState() {
@@ -166,6 +222,7 @@ export function createQuotaPilotBackend({
     const credits = computeCreditSummary(config, bqObs, now());
     const configured = Boolean(config.projectId && config.credentialsPath);
     const credentialsExist = Boolean(config.credentialsPath && existsSync(config.credentialsPath));
+    const byok = buildByokSummary();
     return {
       enabled: config.enabled,
       activeMode,
@@ -173,6 +230,7 @@ export function createQuotaPilotBackend({
       credentialsExist,
       ultra,
       credits,
+      byok,
       bq: bqObs || { status: configured ? 'pending' : 'unconfigured' },
       switchState: { ...switchState },
       configSummary: {
@@ -221,7 +279,7 @@ export function createQuotaPilotBackend({
       }
     }
 
-    if (state.activeMode === 'vertex' && typeof minPct === 'number' && minPct >= 95) {
+    if ((state.activeMode === 'vertex' || state.activeMode === 'byok') && typeof minPct === 'number' && minPct >= 95) {
       if (now() - notified.ultraRecoveredAt > 4 * 60 * 60 * 1000) {
         notified.ultraRecoveredAt = now();
         notifyImpl('Ultra 额度已回满', `Gemini 5h ${state.ultra.gemini5hPct ?? '--'}% / 周 ${state.ultra.geminiWkPct ?? '--'}%，可点击底栏胶囊切回 Ultra 订阅。`);
@@ -317,62 +375,125 @@ export function createQuotaPilotBackend({
     }
   }
 
-  function executeSwitchNow(targetMode) {
+  function modeDisplayLabel(mode, keyLabel = '') {
+    if (mode === 'vertex') return 'Vertex 赠金';
+    if (mode === 'byok') return keyLabel ? `Gemini API (${keyLabel})` : 'Gemini API';
+    return 'Ultra 订阅';
+  }
+
+  function resolveByokTargetKey(requestedKeyId = '') {
+    const summary = vault.getSummary();
+    const id = String(requestedKeyId || summary.selectedKeyId || '').trim();
+    const key = summary.keys.find(k => k.id === id) || null;
+    return { key, summary };
+  }
+
+  function executeSwitchNow(targetMode, { keyId = '' } = {}) {
     clearSwitchTimer();
     const config = configStore.read();
+    let resolvedKeyId = '';
+    let resolvedKeyLabel = '';
+
     if (targetMode === 'vertex') {
       if (!config.credentialsPath || !existsSync(config.credentialsPath)) {
-        switchState = { status: 'error', targetMode, remainingSec: 0, message: '未找到服务账号 JSON，请先在侧边栏配置' };
+        switchState = { status: 'error', targetMode, targetKeyId: '', targetKeyLabel: '', remainingSec: 0, message: '未找到服务账号 JSON，请先在侧边栏配置' };
         persistAndNotifyUi();
         return { ok: false, error: switchState.message };
       }
       const credits = computeCreditSummary(config, bqObs, now());
       if (credits.cashAlert) {
-        switchState = { status: 'error', targetMode, remainingSec: 0, message: '检测到非赠金现金支出，已中止切入 Vertex' };
+        switchState = { status: 'error', targetMode, targetKeyId: '', targetKeyLabel: '', remainingSec: 0, message: '检测到非赠金现金支出，已中止切入 Vertex' };
         persistAndNotifyUi();
         return { ok: false, error: switchState.message };
       }
+    } else if (targetMode === 'byok') {
+      const { key } = resolveByokTargetKey(keyId);
+      if (!key) {
+        switchState = { status: 'error', targetMode, targetKeyId: '', targetKeyLabel: '', remainingSec: 0, message: '尚未录入 Gemini API Key，请先打开「Gemini API 密钥」独立面板添加' };
+        persistAndNotifyUi();
+        return { ok: false, error: switchState.message };
+      }
+      resolvedKeyId = key.id;
+      resolvedKeyLabel = key.label;
+      // Persist selection so the UI remembers which key was activated.
+      if (key.id !== vault.getSummary().selectedKeyId) {
+        vault.selectKey(key.id);
+      }
     }
-    switchState = { status: 'switching', targetMode, remainingSec: 0, message: targetMode === 'vertex' ? '正在无黑框切入 Vertex AI…' : '正在无黑框切回 Ultra 订阅…' };
+
+    switchState = {
+      status: 'switching',
+      targetMode,
+      targetKeyId: resolvedKeyId,
+      targetKeyLabel: resolvedKeyLabel,
+      remainingSec: 0,
+      message: targetMode === 'vertex'
+        ? '正在无黑框切入 Vertex AI…'
+        : targetMode === 'byok'
+          ? `正在注入「${resolvedKeyLabel}」并无黑框切入 Gemini API…`
+          : '正在清除系统 BYOK 凭据并无黑框切回 Ultra 订阅…',
+    };
     persistAndNotifyUi();
     const res = relaunchImpl({
       mode: targetMode,
       credentialsPath: targetMode === 'vertex' ? config.credentialsPath : '',
+      keyId: targetMode === 'byok' ? resolvedKeyId : '',
+      vaultPath: targetMode === 'byok' ? vault.path : '',
       delayMs: 350,
     });
     if (!res.ok) {
-      switchState = { status: 'error', targetMode, remainingSec: 0, message: res.error || '拉起重启失败' };
+      switchState = { status: 'error', targetMode, targetKeyId: resolvedKeyId, targetKeyLabel: resolvedKeyLabel, remainingSec: 0, message: res.error || '拉起重启失败' };
       persistAndNotifyUi();
     }
     return res;
   }
 
-  function requestSwitch(targetMode, { immediate = false } = {}) {
-    if (!['ultra', 'vertex'].includes(targetMode)) return { ok: false, error: '无效目标模式' };
-    if (targetMode === getActiveMode()) {
-      switchState = { status: 'idle', targetMode: '', remainingSec: 0, message: '当前已处于该模式' };
+  function requestSwitch(targetMode, { immediate = false, keyId = '' } = {}) {
+    if (!['ultra', 'vertex', 'byok'].includes(targetMode)) return { ok: false, error: '无效目标模式' };
+    const currentMode = getActiveMode();
+    let targetKeyId = '';
+    let targetKeyLabel = '';
+
+    if (targetMode === 'byok') {
+      const { key } = resolveByokTargetKey(keyId);
+      if (!key) {
+        switchState = { status: 'error', targetMode, targetKeyId: '', targetKeyLabel: '', remainingSec: 0, message: '请先在「Gemini API 密钥」面板添加至少一把 API Key' };
+        persistAndNotifyUi();
+        return { ok: false, error: switchState.message };
+      }
+      targetKeyId = key.id;
+      targetKeyLabel = key.label;
+      if (currentMode === 'byok' && bootByok.fingerprint && key.fingerprint === bootByok.fingerprint) {
+        switchState = { status: 'idle', targetMode: '', targetKeyId: '', targetKeyLabel: '', remainingSec: 0, message: `当前已使用密钥「${key.label}」` };
+        persistAndNotifyUi();
+        return { ok: true, noop: true };
+      }
+    } else if (targetMode === currentMode) {
+      switchState = { status: 'idle', targetMode: '', targetKeyId: '', targetKeyLabel: '', remainingSec: 0, message: '当前已处于该模式' };
       persistAndNotifyUi();
       return { ok: true, noop: true };
     }
+
     const config = configStore.read();
     if (targetMode === 'vertex' && (!config.credentialsPath || !existsSync(config.credentialsPath))) {
-      switchState = { status: 'error', targetMode, remainingSec: 0, message: '请先在侧边栏设置 GCP 服务账号 JSON 路径' };
+      switchState = { status: 'error', targetMode, targetKeyId: '', targetKeyLabel: '', remainingSec: 0, message: '请先在侧边栏设置 GCP 服务账号 JSON 路径' };
       persistAndNotifyUi();
       return { ok: false, error: switchState.message };
     }
     const sec = immediate ? 0 : Math.max(0, Number(config.countdownSec ?? 5));
-    if (sec <= 0) return executeSwitchNow(targetMode);
+    if (sec <= 0) return executeSwitchNow(targetMode, { keyId: targetKeyId });
 
     clearSwitchTimer();
     let left = sec;
-    switchState = { status: 'countdown', targetMode, remainingSec: left, message: `${left} 秒后切至 ${targetMode === 'vertex' ? 'Vertex 赠金' : 'Ultra 订阅'}` };
+    const label = modeDisplayLabel(targetMode, targetKeyLabel);
+    switchState = { status: 'countdown', targetMode, targetKeyId, targetKeyLabel, remainingSec: left, message: `${left} 秒后切至 ${label}` };
     persistAndNotifyUi();
     switchTimer = setInterval(() => {
       left -= 1;
       if (left <= 0) {
-        executeSwitchNow(targetMode);
+        executeSwitchNow(targetMode, { keyId: targetKeyId });
       } else {
-        switchState = { status: 'countdown', targetMode, remainingSec: left, message: `${left} 秒后切至 ${targetMode === 'vertex' ? 'Vertex 赠金' : 'Ultra 订阅'}` };
+        switchState = { status: 'countdown', targetMode, targetKeyId, targetKeyLabel, remainingSec: left, message: `${left} 秒后切至 ${label}` };
         persistAndNotifyUi();
       }
     }, 1000);
@@ -382,7 +503,7 @@ export function createQuotaPilotBackend({
 
   function cancelSwitch() {
     clearSwitchTimer();
-    switchState = { status: 'idle', targetMode: '', remainingSec: 0, message: '' };
+    switchState = { status: 'idle', targetMode: '', targetKeyId: '', targetKeyLabel: '', remainingSec: 0, message: '' };
     persistAndNotifyUi();
     return { ok: true };
   }
@@ -398,6 +519,8 @@ export function createQuotaPilotBackend({
       enableAdcFlag = cfg?.userSettings?.enableAdc ?? false;
     } catch {}
     const saMeta = config.credentialsPath ? loadServiceAccountMeta(config.credentialsPath) : null;
+    refreshSystemByok();
+    const byokSum = buildByokSummary();
     const cliOk = await pollCliQuota();
     const bqResult = await refreshBigQuery();
     lastDiagnostics = {
@@ -410,6 +533,8 @@ export function createQuotaPilotBackend({
       configEnableAdc: enableAdcFlag,
       saValid: Boolean(saMeta),
       saProjectMatch: Boolean(saMeta && (!config.projectId || saMeta.projectId === config.projectId)),
+      byokVaultCount: byokSum.keyCount,
+      byokSystemPresent: byokSum.systemCredPresent,
       bqStatus: bqResult?.status || 'unknown',
       bqTable: bqResult?.table || '',
       bqError: bqResult?.status === 'error' ? bqResult.message : '',
@@ -422,13 +547,15 @@ export function createQuotaPilotBackend({
     if (!action || typeof action !== 'object') return { ok: false };
     switch (action.type) {
       case 'switch':
-        return requestSwitch(action.mode, { immediate: action.immediate === true });
+        return requestSwitch(action.mode, { immediate: action.immediate === true, keyId: action.keyId || '' });
       case 'switchNow':
-        return executeSwitchNow(action.mode || switchState.targetMode);
+        return executeSwitchNow(action.mode || switchState.targetMode, { keyId: action.keyId || switchState.targetKeyId || '' });
       case 'cancelSwitch':
         return cancelSwitch();
       case 'refresh': {
+        refreshSystemByok();
         const [cliOk, bq] = await Promise.all([pollCliQuota(), refreshBigQuery()]);
+        persistAndNotifyUi();
         return { ok: true, cliOk, bqStatus: bq?.status || 'unknown' };
       }
       case 'toggleAutoSwitch': {
@@ -441,6 +568,54 @@ export function createQuotaPilotBackend({
       default:
         return { ok: false, error: 'unknown_action' };
     }
+  }
+
+  function getByokPayload({ refreshSystem = false } = {}) {
+    if (refreshSystem) refreshSystemByok();
+    const state = buildState();
+    return {
+      ok: true,
+      state,
+      vault: vault.getSummary(),
+      systemCred: { ...sysByok },
+    };
+  }
+
+  function addByokKey(payload = {}) {
+    const res = vault.addKey(payload);
+    if (res.ok) persistAndNotifyUi();
+    return { ...res, state: buildState(), systemCred: { ...sysByok } };
+  }
+
+  function selectByokKey(keyId) {
+    const res = vault.selectKey(keyId);
+    if (res.ok) persistAndNotifyUi();
+    return { ...res, state: buildState(), systemCred: { ...sysByok } };
+  }
+
+  function renameByokKey(keyId, label) {
+    const res = vault.renameKey(keyId, label);
+    if (res.ok) persistAndNotifyUi();
+    return { ...res, state: buildState(), systemCred: { ...sysByok } };
+  }
+
+  function deleteByokKey(keyId) {
+    const res = vault.deleteKey(keyId);
+    if (res.ok) persistAndNotifyUi();
+    return { ...res, state: buildState(), systemCred: { ...sysByok } };
+  }
+
+  function importSystemByokKey(label = '') {
+    refreshSystemByok();
+    const res = vault.importSystemKey(label);
+    if (res.ok) persistAndNotifyUi();
+    return { ...res, state: buildState(), systemCred: { ...sysByok } };
+  }
+
+  async function testByokKey(keyId = '') {
+    const res = await vault.testKey(keyId);
+    persistAndNotifyUi();
+    return { ...res, state: buildState(), systemCred: { ...sysByok } };
   }
 
   function readDeckState() {
@@ -460,6 +635,7 @@ export function createQuotaPilotBackend({
         source: state.ultra.source,
       },
       credits: state.credits,
+      byok: state.byok,
       bq: {
         status: state.bq?.status || 'pending',
         table: state.bq?.table || '',
@@ -477,15 +653,15 @@ export function createQuotaPilotBackend({
     persistAndNotifyUi();
     startupTimer = setTimeout(() => {
       if (disposed) return;
-      if (getActiveMode() === 'vertex' || !ultraGroups) void pollCliQuota();
+      if (getActiveMode() !== 'ultra' || !ultraGroups) void pollCliQuota();
       void refreshBigQuery();
     }, 3500);
     startupTimer.unref?.();
 
     cliPollTimer = setInterval(() => {
       if (disposed) return;
-      // In Vertex mode (or if host summary has not delivered Ultra data), keep Ultra quota fresh via agy CLI.
-      if (getActiveMode() === 'vertex' || !ultraGroups || (now() - ultraObservedAt > CLI_QUOTA_POLL_MS * 2)) {
+      // In Vertex/BYOK mode (or if host summary has not delivered Ultra data), keep Ultra quota fresh via agy CLI.
+      if (getActiveMode() !== 'ultra' || !ultraGroups || (now() - ultraObservedAt > CLI_QUOTA_POLL_MS * 2)) {
         void pollCliQuota();
       }
     }, CLI_QUOTA_POLL_MS);
@@ -521,5 +697,12 @@ export function createQuotaPilotBackend({
     handleAction,
     readDeckState,
     runDiagnostics,
+    getByokPayload,
+    addByokKey,
+    selectByokKey,
+    renameByokKey,
+    deleteByokKey,
+    importSystemByokKey,
+    testByokKey,
   };
 }

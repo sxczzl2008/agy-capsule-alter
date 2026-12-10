@@ -36,6 +36,7 @@ export function evaluateHookEvent(input = {}, {
     && !adcEnvOn
     && !String(env?.GOOGLE_APPLICATION_CREDENTIALS || '').trim();
   const inVertex = !isStrippedUltra3pTranslator && (adcEnvOn || state?.activeMode === 'vertex');
+  const inByok = !inVertex && state?.activeMode === 'byok';
   const nextMemo = { warned: { ...(memo?.warned || {}) }, lastAutoSwitchAt: Number(memo?.lastAutoSwitchAt || 0) };
 
   if (hookEvent === 'PreInvocation') {
@@ -58,8 +59,8 @@ export function evaluateHookEvent(input = {}, {
       }
     }
 
-    // 2. Ultra 0-20% early warning (once per conversation + tier, invocationNum === 0 only).
-    if (!inVertex && cfg.enabled && Number(input?.invocationNum) === 0) {
+    // 2. Ultra 0-20% early warning (once per conversation + tier, invocationNum === 0 only; skip in Vertex or BYOK).
+    if (!inVertex && !inByok && cfg.enabled && Number(input?.invocationNum) === 0) {
       const ultra = state?.ultra;
       const fresh = ultra?.available && ultra?.observedAt && (now - Number(ultra.observedAt) < 25 * 60 * 1000);
       if (fresh) {
@@ -107,7 +108,7 @@ export function evaluateHookEvent(input = {}, {
 
   if (hookEvent === 'Stop') {
     const sideEffects = [];
-    if (!inVertex && cfg.enabled && cfg.autoSwitchOnZero && input?.fullyIdle === true) {
+    if (!inVertex && !inByok && cfg.enabled && cfg.autoSwitchOnZero && input?.fullyIdle === true) {
       const errorHit = input?.terminationReason === 'ERROR' && QUOTA_ERROR_RE.test(String(input?.error || ''));
       const freshUltra = state?.ultra?.available && state?.ultra?.observedAt && (now - Number(state.ultra.observedAt) < 15 * 60 * 1000);
       const zeroHit = freshUltra && typeof state?.ultra?.minGeminiPct === 'number' && state.ultra.minGeminiPct <= 0;

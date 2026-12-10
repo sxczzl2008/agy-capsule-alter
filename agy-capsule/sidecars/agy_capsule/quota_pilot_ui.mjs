@@ -7,6 +7,11 @@ export const QUOTA_PILOT_CSS = `
     background: color-mix(in srgb, #14b8a6 13%, transparent);
     border-color: color-mix(in srgb, #14b8a6 34%, transparent);
   }
+  .dk-grp[data-el="grpPilot"][data-pilot-mode="byok"] .dk-pill-pilot {
+    color: #f59e0b;
+    background: color-mix(in srgb, #f59e0b 14%, transparent);
+    border-color: color-mix(in srgb, #f59e0b 38%, transparent);
+  }
   .dk-grp[data-el="grpPilot"][data-pilot-tone="warn"] .dk-pill-pilot {
     color: #eab308;
     background: color-mix(in srgb, #eab308 13%, transparent);
@@ -24,6 +29,7 @@ export const QUOTA_PILOT_CSS = `
   .dk-pilot-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
   .dk-pilot-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, #388bfd 16%, transparent); color: #60a5fa; }
   .dk-pilot-badge[data-mode="vertex"] { background: color-mix(in srgb, #14b8a6 18%, transparent); color: #2dd4bf; }
+  .dk-pilot-badge[data-mode="byok"] { background: color-mix(in srgb, #f59e0b 18%, transparent); color: #f59e0b; }
   .dk-pilot-refresh { border: 0; background: transparent; color: inherit; opacity: .72; cursor: pointer; font: inherit; font-size: 11px; padding: 2px 6px; border-radius: 5px; }
   .dk-pilot-refresh:hover { opacity: 1; background: color-mix(in srgb, currentColor 10%, transparent); }
   .dk-pilot-sec { padding: 6px 0; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
@@ -39,14 +45,19 @@ export const QUOTA_PILOT_CSS = `
   .dk-pilot-status { margin-top: 6px; font-size: 11px; color: #93c5fd; line-height: 1.35; }
   .dk-pilot-status[data-err="true"] { color: #fca5a5; }
   .dk-pilot-status:empty { display: none; }
-  .dk-pilot-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 8px; padding-top: 7px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+  .dk-pilot-foot { display: flex; flex-direction: column; gap: 7px; margin-top: 8px; padding-top: 7px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+  .dk-pilot-foot-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .dk-pilot-toggle { display: inline-flex; align-items: center; gap: 4px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); background: transparent; color: inherit; font: inherit; font-size: 10.5px; padding: 3px 7px; border-radius: 6px; cursor: pointer; opacity: .82; }
   .dk-pilot-toggle[data-active="true"] { border-color: color-mix(in srgb, #14b8a6 55%, transparent); background: color-mix(in srgb, #14b8a6 16%, transparent); color: #2dd4bf; opacity: 1; }
   .dk-pilot-btns { display: inline-flex; align-items: center; gap: 5px; }
-  .dk-pilot-btn { border: 0; border-radius: 6px; padding: 4px 10px; font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; color: #fff; background: #0d9488; }
+  .dk-pilot-routes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+  .dk-pilot-btn { border: 0; border-radius: 6px; padding: 4px 7px; font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; color: #fff; background: #0d9488; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .dk-pilot-btn:hover:enabled { filter: brightness(1.08); }
-  .dk-pilot-btn:disabled { opacity: .45; cursor: default; }
+  .dk-pilot-btn:disabled { opacity: .42; cursor: default; }
   .dk-pilot-btn[data-target="ultra"] { background: #2563eb; }
+  .dk-pilot-btn[data-target="vertex"] { background: #0d9488; }
+  .dk-pilot-btn[data-target="byok"] { background: #d97706; }
+  .dk-pilot-btn[data-active="true"] { opacity: .95; box-shadow: inset 0 0 0 1.5px rgba(255,255,255,0.65); cursor: default; }
   .dk-pilot-btn-ghost { border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; border-radius: 6px; padding: 3px 8px; font: inherit; font-size: 11px; cursor: pointer; }
   .dk-pilot-btn-ghost[hidden], .dk-pilot-btn[hidden] { display: none; }
 `;
@@ -82,14 +93,22 @@ export const QUOTA_PILOT_HTML = `
             </div>
             <div class="dk-pilot-sec">
               <div class="dk-pilot-row"><span class="dk-pilot-muted" data-pilot="bqText">BigQuery 未配置</span><span class="dk-pilot-muted" data-pilot="guardText">防呆拦截: 开</span></div>
+              <div class="dk-pilot-row" style="margin-top:3px"><span class="dk-pilot-muted" data-pilot="byokText">Gemini API 保险箱：未录入</span></div>
             </div>
             <div class="dk-pilot-alert" data-pilot="alertBox" hidden></div>
             <div class="dk-pilot-status" data-pilot="statusText"></div>
             <div class="dk-pilot-foot">
-              <button type="button" class="dk-pilot-toggle" data-pilot="autoBtn" data-active="false" aria-pressed="false">归零自动切: 关</button>
-              <div class="dk-pilot-btns">
-                <button type="button" class="dk-pilot-btn-ghost" data-pilot="cancelBtn" hidden>取消</button>
-                <button type="button" class="dk-pilot-btn" data-pilot="switchBtn" data-target="vertex">切 Vertex 赠金</button>
+              <div class="dk-pilot-foot-top">
+                <button type="button" class="dk-pilot-toggle" data-pilot="autoBtn" data-active="false" aria-pressed="false">归零自动切: 关</button>
+                <div class="dk-pilot-btns">
+                  <button type="button" class="dk-pilot-btn-ghost" data-pilot="cancelBtn" hidden>取消</button>
+                  <button type="button" class="dk-pilot-btn" data-pilot="nowBtn" hidden>立即切换</button>
+                </div>
+              </div>
+              <div class="dk-pilot-routes">
+                <button type="button" class="dk-pilot-btn" data-pilot="btnUltra" data-target="ultra">Ultra</button>
+                <button type="button" class="dk-pilot-btn" data-pilot="btnVertex" data-target="vertex">Vertex</button>
+                <button type="button" class="dk-pilot-btn" data-pilot="btnByok" data-target="byok">Gemini API</button>
               </div>
             </div>
           </div>
@@ -112,18 +131,53 @@ export function bindQuotaPilotUi(root) {
   });
   get('cancelBtn')?.addEventListener('click', (e) => {
     e.stopPropagation();
+    root._pilotByokConfirmAt = 0;
     window.__agyCapsulePilotAction?.({ type: 'cancelSwitch' });
   });
-  get('switchBtn')?.addEventListener('click', (e) => {
+  get('nowBtn')?.addEventListener('click', (e) => {
     e.stopPropagation();
     const st = root._pilotLatest;
-    const sw = st?.switchState?.status;
-    const target = st?.activeMode === 'vertex' ? 'ultra' : 'vertex';
-    if (sw === 'countdown') {
-      window.__agyCapsulePilotAction?.({ type: 'switchNow', mode: st.switchState.targetMode || target });
-    } else {
-      window.__agyCapsulePilotAction?.({ type: 'switch', mode: target });
+    const sw = st?.switchState;
+    if (sw?.status === 'countdown') {
+      window.__agyCapsulePilotAction?.({ type: 'switchNow', mode: sw.targetMode, keyId: sw.targetKeyId || '' });
     }
+  });
+  get('btnUltra')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    root._pilotByokConfirmAt = 0;
+    window.__agyCapsulePilotAction?.({ type: 'switch', mode: 'ultra' });
+  });
+  get('btnVertex')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    root._pilotByokConfirmAt = 0;
+    window.__agyCapsulePilotAction?.({ type: 'switch', mode: 'vertex' });
+  });
+  get('btnByok')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const st = root._pilotLatest;
+    const byok = st?.byok || {};
+    const statusEl = get('statusText');
+    if (!byok.keyCount) {
+      if (statusEl) {
+        statusEl.dataset.err = 'true';
+        statusEl.textContent = '请先打开右侧「Gemini API 密钥」独立面板录入 API Key';
+      }
+      return;
+    }
+    const ultraLeft = st?.ultra?.available && typeof st?.ultra?.minGeminiPct === 'number' && st.ultra.minGeminiPct > 0;
+    const creditLeft = Boolean(st?.configured && st?.credentialsExist && !st?.credits?.cashAlert && (Number(st?.credits?.totalRemainingUsd) || 0) > (Number(st?.credits?.safetyFloorUsd) || 5));
+    const needsConfirm = st?.activeMode !== 'byok' && (ultraLeft || creditLeft);
+    const armed = root._pilotByokConfirmAt && (Date.now() - root._pilotByokConfirmAt) < 10_000;
+    if (needsConfirm && !armed) {
+      root._pilotByokConfirmAt = Date.now();
+      if (statusEl) {
+        statusEl.dataset.err = 'false';
+        statusEl.textContent = 'Ultra / Vertex 赠金仍有余量，再点一次「Gemini API」确认切入个人 API';
+      }
+      return;
+    }
+    root._pilotByokConfirmAt = 0;
+    window.__agyCapsulePilotAction?.({ type: 'switch', mode: 'byok', keyId: byok.selectedKeyId || '' });
   });
 }
 
@@ -151,9 +205,10 @@ export function renderQuotaPilotUi(root, state, isChild) {
     return `${Math.floor(hrs / 24)}d${hrs % 24}h后重置`;
   };
 
-  const mode = state.activeMode === 'vertex' ? 'vertex' : 'ultra';
+  const mode = state.activeMode === 'vertex' ? 'vertex' : state.activeMode === 'byok' ? 'byok' : 'ultra';
   const credits = state.credits || {};
   const ultra = state.ultra || {};
+  const byok = state.byok || {};
   const sw = state.switchState || {};
   const cfg = state.configSummary || {};
   const bq = state.bq || {};
@@ -163,7 +218,7 @@ export function renderQuotaPilotUi(root, state, isChild) {
   if (credits.cashAlert) tone = 'danger';
   else if (mode === 'ultra' && minPct !== null && minPct <= 0) tone = 'danger';
   else if (mode === 'ultra' && minPct !== null && minPct <= (cfg.warnThresholdPct || 20)) tone = 'warn';
-  else if (credits.belowSafetyFloor || credits.monthlyLagWarning) tone = 'warn';
+  else if (mode !== 'byok' && (credits.belowSafetyFloor || credits.monthlyLagWarning)) tone = 'warn';
 
   grp.dataset.pilotMode = mode;
   grp.dataset.pilotTone = tone;
@@ -174,21 +229,25 @@ export function renderQuotaPilotUi(root, state, isChild) {
       ? '重启中…'
       : mode === 'vertex'
         ? 'Vertex'
-        : (minPct !== null && minPct <= (cfg.warnThresholdPct || 20) ? `Ultra ${minPct}%` : 'Ultra');
-  const pillDetail = state.configured
-    ? (mode === 'vertex'
-      ? `${fmtUsd(credits.monthlyRemainingUsd)}+${fmtUsd(credits.trialRemainingUsd)}`
-      : fmtUsd(credits.totalRemainingUsd))
-    : '';
+        : mode === 'byok'
+          ? 'API'
+          : (minPct !== null && minPct <= (cfg.warnThresholdPct || 20) ? `Ultra ${minPct}%` : 'Ultra');
+  const pillDetail = mode === 'byok'
+    ? String(byok.activeKeyLabel || byok.activeKeyMask || 'BYOK').slice(0, 12)
+    : state.configured
+      ? (mode === 'vertex'
+        ? `${fmtUsd(credits.monthlyRemainingUsd)}+${fmtUsd(credits.trialRemainingUsd)}`
+        : fmtUsd(credits.totalRemainingUsd))
+      : '';
   setTxt(get('pillLabel'), pillLabel);
   setTxt(get('pillDetail'), pillDetail);
   const dot = get('ultraReadyDot');
-  if (dot) dot.hidden = !(mode === 'vertex' && minPct !== null && minPct >= 95);
+  if (dot) dot.hidden = !((mode === 'vertex' || mode === 'byok') && minPct !== null && minPct >= 95);
 
   const badge = get('modeBadge');
   if (badge) {
     badge.dataset.mode = mode;
-    setTxt(badge, mode === 'vertex' ? 'L2 GCP Vertex 赠金' : 'L1 Google AI Ultra');
+    setTxt(badge, mode === 'vertex' ? 'L2 GCP Vertex 赠金' : mode === 'byok' ? 'L3 Gemini API' : 'L1 Google AI Ultra');
   }
 
   if (ultra.available) {
@@ -234,6 +293,10 @@ export function renderQuotaPilotUi(root, state, isChild) {
   };
   setTxt(get('bqText'), bqMap[bq.status] || 'BigQuery 就绪');
   setTxt(get('guardText'), cfg.blockThirdPartyInVertex !== false ? 'Vertex 防误选 Claude: 开' : '防呆: 关');
+  const byokLine = byok.keyCount > 0
+    ? `Gemini API 保险箱：${byok.selectedKeyLabel || '默认'} (${byok.selectedKeyMask || '••••'})${byok.keyCount > 1 ? ` · 共${byok.keyCount}把` : ''}`
+    : 'Gemini API 保险箱：未录入（右侧「Gemini API 密钥」面板维护）';
+  setTxt(get('byokText'), byokLine);
 
   const alertBox = get('alertBox');
   if (alertBox) {
@@ -260,8 +323,14 @@ export function renderQuotaPilotUi(root, state, isChild) {
 
   const statusEl = get('statusText');
   if (statusEl) {
-    statusEl.dataset.err = String(sw.status === 'error');
-    setTxt(statusEl, sw.message || '');
+    const confirmArmed = root._pilotByokConfirmAt && (Date.now() - root._pilotByokConfirmAt) < 10_000;
+    if (sw.message) {
+      statusEl.dataset.err = String(sw.status === 'error');
+      setTxt(statusEl, sw.message);
+    } else if (!confirmArmed) {
+      statusEl.dataset.err = 'false';
+      setTxt(statusEl, '');
+    }
   }
 
   const autoBtn = get('autoBtn');
@@ -273,15 +342,32 @@ export function renderQuotaPilotUi(root, state, isChild) {
   }
 
   const cancelBtn = get('cancelBtn');
-  const switchBtn = get('switchBtn');
+  const nowBtn = get('nowBtn');
   if (cancelBtn) cancelBtn.hidden = sw.status !== 'countdown';
-  if (switchBtn) {
-    const target = mode === 'vertex' ? 'ultra' : 'vertex';
-    switchBtn.dataset.target = target;
-    switchBtn.disabled = sw.status === 'switching' || (target === 'vertex' && (!state.configured || !state.credentialsExist || credits.cashAlert));
-    if (sw.status === 'countdown') setTxt(switchBtn, `立即切换 (${sw.remainingSec}s)`);
-    else if (sw.status === 'switching') setTxt(switchBtn, '正在重启…');
-    else setTxt(switchBtn, target === 'vertex' ? '一键切 Vertex 赠金' : '一键切回 Ultra');
+  if (nowBtn) {
+    nowBtn.hidden = sw.status !== 'countdown';
+    if (sw.status === 'countdown') setTxt(nowBtn, `立即切 (${sw.remainingSec}s)`);
+  }
+
+  const switching = sw.status === 'switching';
+  const btnUltra = get('btnUltra');
+  const btnVertex = get('btnVertex');
+  const btnByok = get('btnByok');
+  if (btnUltra) {
+    btnUltra.dataset.active = String(mode === 'ultra');
+    btnUltra.disabled = switching || mode === 'ultra';
+    setTxt(btnUltra, mode === 'ultra' ? '✓ Ultra' : 'Ultra');
+  }
+  if (btnVertex) {
+    btnVertex.dataset.active = String(mode === 'vertex');
+    btnVertex.disabled = switching || mode === 'vertex' || !state.configured || !state.credentialsExist || Boolean(credits.cashAlert);
+    setTxt(btnVertex, mode === 'vertex' ? '✓ Vertex' : 'Vertex');
+  }
+  if (btnByok) {
+    const sameActive = mode === 'byok' && Boolean(byok.selectedKeyId) && byok.selectedKeyId === byok.activeKeyId;
+    btnByok.dataset.active = String(mode === 'byok');
+    btnByok.disabled = switching || sameActive;
+    setTxt(btnByok, mode === 'byok' ? (sameActive ? '✓ API' : '换 API Key') : 'Gemini API');
   }
   return true;
 }
