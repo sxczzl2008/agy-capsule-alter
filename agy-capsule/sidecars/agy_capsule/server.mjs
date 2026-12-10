@@ -29,12 +29,32 @@ import { classifyQuotaFailure, createQuotaScheduler } from './quota_scheduler.mj
 import { createQuotaExporter } from './quota_export.mjs';
 import { createSshCdpBridge } from './ssh_cdp_bridge.mjs';
 import { createQuotaPilotBackend } from './quota_pilot_backend.mjs';
+import { createAlterConfigStore } from './alter_config.mjs';
 
 const SIDECAR_STARTED_AT = Date.now();
 const LAUNCH_WARMUP_GRACE_MS = 1800;
 const settingsStore = createSettingsStore();
 const quotaExporter = createQuotaExporter();
 const quotaPilot = createQuotaPilotBackend({ onChange: () => { void deckInjector?.tick?.(); } });
+const alterConfigStore = createAlterConfigStore();
+function readAlterConfigForDeck() {
+  const config = alterConfigStore.read();
+  return { config, sig: JSON.stringify(config) };
+}
+function handleAlterConfigUpdate(patch = {}) {
+  const config = alterConfigStore.update(patch);
+  if ((patch?.navMode === 'timeline' || patch?.navMode === 'both') && settingsStore.read().showTimeline === false) {
+    settingsStore.update({ showTimeline: true });
+  }
+  void deckInjector?.tick?.();
+  return config;
+}
+function handleAlterAction(action) {
+  if (!action || typeof action !== 'object') return;
+  if (action.type === 'setNavMode' && typeof action.navMode === 'string') {
+    handleAlterConfigUpdate({ navMode: action.navMode });
+  }
+}
 const bubbleColorStore = createBubbleColorStore();
 const checkVersion = createVersionChecker({ getPrefs: () => settingsStore.read() });
 const updatePlugin = createPluginUpdater({ sidecarDirectory: dirname(fileURLToPath(import.meta.url)), checkVersion });
@@ -468,7 +488,8 @@ const wantsTurnMetrics = prefs => prefs.showTurnMetrics || (petSupported && pref
 function readTimeline(convId) {
   const prefs = settingsStore.read();
   const accentHex = THEME_HEX[prefs.themeColor] || '#3b82f6';
-  if (prefs.showTimeline === false) return { enabled: false, accentHex, turns: [] };
+  const alterNav = alterConfigStore.read().navMode;
+  if (prefs.showTimeline === false || alterNav === 'outline' || alterNav === 'off') return { enabled: false, accentHex, turns: [] };
   const dbPath = convId ? resolveConversationDb(convId, false) : null;
   const rawTurns = dbPath ? (timelineCache.read(dbPath, false) || []) : [];
   const colorMap = convId ? bubbleColorStore.readConversation(convId) : {};
@@ -844,6 +865,7 @@ export async function startPanel(loadSdk = () => import('sidecar_sdk'), env = pr
       availableModels: deckInjector?.models?.(conversationId) ?? [],
       quotaPilot: quotaPilot.getState(),
       quotaPilotConfig: quotaPilot.getConfig(),
+      alterConfig: alterConfigStore.read(),
     };
   }, 'POST');
   app.api('/api/quota/refresh', () => {
@@ -899,6 +921,8 @@ export async function startPanel(loadSdk = () => import('sidecar_sdk'), env = pr
     ...await quotaPilot.handleAction(data),
     state: quotaPilot.getState(),
   }), 'POST');
+  app.api('/api/alter/state', () => ({ ok: true, config: alterConfigStore.read() }), 'POST');
+  app.api('/api/alter/config', (data) => ({ ok: true, config: handleAlterConfigUpdate(data) }), 'POST');
   const ready = app.run();
   installAsyncHostRoutes(app);
   await ready;
@@ -931,6 +955,8 @@ if (isMain && (process.env.ANTIGRAVITY_LS_ADDRESS || process.env.ANTIGRAVITY_SID
     onUpdateAction: handleUpdateAction,
     readPilotState: () => quotaPilot.readDeckState(),
     onPilotAction: action => { void quotaPilot.handleAction(action); },
+    readAlterConfig: readAlterConfigForDeck,
+    onAlterAction: handleAlterAction,
   });
   quotaPilot.start();
   // Pre-warm launch panel / usage / quota caches immediately on sidecar startup

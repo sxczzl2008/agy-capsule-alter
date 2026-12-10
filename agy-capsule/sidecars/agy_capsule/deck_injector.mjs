@@ -21,6 +21,9 @@ import { classifyQuotaFailure, createQuotaScheduler } from './quota_scheduler.mj
 import { createPresentation, getPresentationScript } from './ui.mjs';
 import { createUsagePresentation } from './usage_ui.mjs';
 import { QUOTA_PILOT_CSS, QUOTA_PILOT_HTML, bindQuotaPilotUi, renderQuotaPilotUi } from './quota_pilot_ui.mjs';
+import { ALTER_HOST_PERF_CSS, createAlterHostPerfRuntime } from './alter_host_perf.mjs';
+import { ALTER_WORKBENCH_CSS, createAlterWorkbenchRuntime } from './alter_workbench.mjs';
+import { ALTER_CONTEXT_MENU_CSS, createAlterContextMenuRuntime } from './alter_context_menu.mjs';
 
 const { escapeHtml, appearance, cacheView, contextBreakdown, quotaView, quotaStaleNote, makeRingSvg } = createPresentation();
 
@@ -2635,6 +2638,9 @@ function installRuntime(owner, hash) {
   let pilotCapsuleState = { state: null, sig: '' };
   let pendingPilotAction = null;
   let pendingPilotActionRev = 0;
+  let alterConfigState = { config: null, sig: '' };
+  let pendingAlterAction = null;
+  let pendingAlterActionRev = 0;
   let disposed = false;
   let manualQuotaRefreshSeq = 0;
   let activeQuotaEntry = null;
@@ -2687,11 +2693,23 @@ function installRuntime(owner, hash) {
     pendingPilotActionRev += 1;
   };
   window.__agyCapsulePilotAction = dispatchPilotAction;
+  const dispatchAlterAction = (action) => {
+    if (disposed || !action || typeof action !== 'object') return;
+    pendingAlterAction = action;
+    pendingAlterActionRev += 1;
+  };
   const bubbleColors = createBubbleColorRuntime(BUBBLE_COLOR_PRESETS, BUBBLE_COLOR_CSS);
   const timeline = createTimelineRuntime(TIMELINE_CSS);
   const launchPanel = createLaunchPanelRuntime(LAUNCH_PANEL_CSS, findMainFooters);
   const bgWallpaper = createBgWallpaperRuntime(BG_WALLPAPER_CSS);
   const inputPet = createInputPetRuntime(INPUT_PET_CSS, PET_SPRITE_SVG);
+  const alterHostPerf = createAlterHostPerfRuntime(ALTER_HOST_PERF_CSS);
+  const alterWorkbench = createAlterWorkbenchRuntime(ALTER_WORKBENCH_CSS, { onAction: dispatchAlterAction });
+  const alterContextMenu = createAlterContextMenuRuntime(ALTER_CONTEXT_MENU_CSS, {
+    foldHistoricalSteps: () => alterWorkbench.foldHistoricalSteps(),
+    getNavMode: () => alterConfigState.config?.navMode || 'timeline',
+    onAction: dispatchAlterAction,
+  });
   const children = new Map();
   const childHosts = new Map();
   const removeMain = (footer, entry) => {
@@ -2832,6 +2850,7 @@ function installRuntime(owner, hash) {
     if (render) { try { launchPanel.sync(detected); } catch {} }
     if (render) { try { bgWallpaper.sync(); } catch {} }
     if (render) { try { inputPet.sync(primaryEntry); } catch {} }
+    if (render) { try { alterHostPerf.sync(); } catch {} try { alterWorkbench.sync(); } catch {} }
     return { primaryEntry, panes: [...mainHosts.values()], ids, sideIds, hasKnownChildAnchor: [...anchors.keys()].some(el => el.matches('[data-testid="subagent-tab-composer"], [data-testid="side-question-tab-composer"]')) };
   };
   const readPaneMeta = entry => {
@@ -2888,6 +2907,8 @@ function installRuntime(owner, hash) {
         updateAction: pendingUpdateAction ? { rev: pendingUpdateActionRev, action: pendingUpdateAction } : null,
         pilot: { sig: pilotCapsuleState.sig },
         pilotAction: pendingPilotAction ? { rev: pendingPilotActionRev, action: pendingPilotAction } : null,
+        alter: { sig: alterConfigState.sig },
+        alterAction: pendingAlterAction ? { rev: pendingAlterActionRev, action: pendingAlterAction } : null,
         contextEstimate: primaryMeta.contextEstimate,
         ...(opts?.includeQuota && { quotaSnapshot: quotas.read() }),
         conversationId: primaryEntry?.conversationId || '',
@@ -2977,6 +2998,22 @@ function installRuntime(owner, hash) {
       sync(true);
       return true;
     },
+    ackAlterAction(caller, rev) {
+      if (caller < owner) return 'superseded';
+      if (caller !== owner || disposed) return false;
+      if (rev === pendingAlterActionRev) pendingAlterAction = null;
+      return true;
+    },
+    applyAlterConfig(nextCfg, sig, caller) {
+      if (caller < owner) return 'superseded';
+      if (caller !== owner || disposed) return false;
+      const cfgObj = nextCfg && typeof nextCfg === 'object' ? nextCfg : {};
+      alterConfigState = { config: cfgObj, sig: String(sig || '') };
+      try { alterHostPerf.applyConfig(cfgObj); } catch {}
+      try { alterWorkbench.applyConfig(cfgObj); } catch {}
+      try { alterContextMenu.applyConfig(cfgObj); } catch {}
+      return true;
+    },
     readCloudTelemetry(caller, path, convId) {
       if (caller < owner) return 'superseded';
       if (caller !== owner || disposed || path !== location.pathname || !convId) return false;
@@ -3031,6 +3068,9 @@ function installRuntime(owner, hash) {
       launchPanel.dispose();
       bgWallpaper.dispose();
       inputPet.dispose();
+      alterContextMenu.dispose();
+      alterWorkbench.dispose();
+      alterHostPerf.dispose();
       for (const prop of ['--agy-panel-bg', '--agy-panel-bg-solid', '--agy-panel-bg-menu', '--agy-panel-blur', '--agy-panel-fg']) document.documentElement?.style?.removeProperty(prop);
       for (const [footer, entry] of [...mainHosts]) removeMain(footer, entry);
       for (const [anchor, entry] of [...childHosts]) removeChild(anchor, entry);
@@ -3046,8 +3086,8 @@ function installRuntime(owner, hash) {
 }
 
 export function buildRuntimeBundle(owner = INSTANCE_TS, readBilling) {
-  const functions = [toView, createUsagePresentation, findMainFooters, findFooterLeft, conversationIdOf, readCompactionEstimate, findSubagentAnchors, resolveInheritedLabel, readPickerState, readAgentState, renderAgentEntry, createMotionThemes, motionThemes, createUpstreamEffort, effortEffects, mountEffortBar, mountOrchestratorSwitch, createBubbleColorRuntime, createTimelineRuntime, createLaunchPanelRuntime, createBgWallpaperRuntime, createInputPetRuntime, bindQuotaPilotUi, renderQuotaPilotUi, syncModelPicker, readCloudTrajectory, classifyQuotaFailure, createQuotaScheduler, createQuotaSnapshot, readComposerQuota, pageMount, installRuntime].map(fn => fn.toString()).join('\n');
-  const effortBar = `const EFFORT_BAR_CSS=${JSON.stringify(EFFORT_BAR_CSS)};const AGENT_ENTRY_CSS=${JSON.stringify(AGENT_ENTRY_CSS)};const BUBBLE_COLOR_CSS=${JSON.stringify(BUBBLE_COLOR_CSS)};const BUBBLE_COLOR_PRESETS=${JSON.stringify(BUBBLE_COLOR_PRESETS)};const TIMELINE_CSS=${JSON.stringify(TIMELINE_CSS)};const LAUNCH_PANEL_CSS=${JSON.stringify(LAUNCH_PANEL_CSS)};const BG_WALLPAPER_CSS=${JSON.stringify(BG_WALLPAPER_CSS)};const INPUT_PET_CSS=${JSON.stringify(INPUT_PET_CSS)};const PET_SPRITE_SVG=${JSON.stringify(PET_SPRITE_SVG)};const QUOTA_PILOT_CSS=${JSON.stringify(QUOTA_PILOT_CSS)};const QUOTA_PILOT_HTML=${JSON.stringify(QUOTA_PILOT_HTML)};`;
+  const functions = [toView, createUsagePresentation, findMainFooters, findFooterLeft, conversationIdOf, readCompactionEstimate, findSubagentAnchors, resolveInheritedLabel, readPickerState, readAgentState, renderAgentEntry, createMotionThemes, motionThemes, createUpstreamEffort, effortEffects, mountEffortBar, mountOrchestratorSwitch, createBubbleColorRuntime, createTimelineRuntime, createLaunchPanelRuntime, createBgWallpaperRuntime, createInputPetRuntime, createAlterHostPerfRuntime, createAlterWorkbenchRuntime, createAlterContextMenuRuntime, bindQuotaPilotUi, renderQuotaPilotUi, syncModelPicker, readCloudTrajectory, classifyQuotaFailure, createQuotaScheduler, createQuotaSnapshot, readComposerQuota, pageMount, installRuntime].map(fn => fn.toString()).join('\n');
+  const effortBar = `const EFFORT_BAR_CSS=${JSON.stringify(EFFORT_BAR_CSS)};const AGENT_ENTRY_CSS=${JSON.stringify(AGENT_ENTRY_CSS)};const BUBBLE_COLOR_CSS=${JSON.stringify(BUBBLE_COLOR_CSS)};const BUBBLE_COLOR_PRESETS=${JSON.stringify(BUBBLE_COLOR_PRESETS)};const TIMELINE_CSS=${JSON.stringify(TIMELINE_CSS)};const LAUNCH_PANEL_CSS=${JSON.stringify(LAUNCH_PANEL_CSS)};const BG_WALLPAPER_CSS=${JSON.stringify(BG_WALLPAPER_CSS)};const INPUT_PET_CSS=${JSON.stringify(INPUT_PET_CSS)};const PET_SPRITE_SVG=${JSON.stringify(PET_SPRITE_SVG)};const QUOTA_PILOT_CSS=${JSON.stringify(QUOTA_PILOT_CSS)};const QUOTA_PILOT_HTML=${JSON.stringify(QUOTA_PILOT_HTML)};const ALTER_HOST_PERF_CSS=${JSON.stringify(ALTER_HOST_PERF_CSS)};const ALTER_WORKBENCH_CSS=${JSON.stringify(ALTER_WORKBENCH_CSS)};const ALTER_CONTEXT_MENU_CSS=${JSON.stringify(ALTER_CONTEXT_MENU_CSS)};`;
   const source = getPresentationScript() + '\n' + effortBar + '\nconst readBillingMode=' + (readBilling?.toString() || 'null') + ';\n' + functions;
   const hash = createHash('sha256').update(source).digest('hex').slice(0, 16);
   const code = `(()=>{const INSTANCE_TS=${Number(owner)};if(globalThis.__agyCapsuleDeck?.owner>INSTANCE_TS)return 'superseded';${source}\nconst {escapeHtml,appearance,cacheView,contextBreakdown,quotaView,quotaStaleNote,makeRingSvg}=globalThis.__agyCapsulePresentation;\nreturn installRuntime(INSTANCE_TS,${JSON.stringify(hash)});})()`;
@@ -3370,6 +3410,21 @@ export function startDeckInjector(inspect, options = {}) {
             const acked = await run(`globalThis.__agyCapsuleDeck?.ackPilotAction(${owner},${Number(state.pilotAction.rev) || 0})??false`);
             if (acked === 'superseded') return await supersede();
             if (stopped) break;
+          }
+          if (state.alterAction?.action && typeof state.alterAction.action === 'object') {
+            try { options.onAlterAction?.(state.alterAction.action); } catch {}
+            const acked = await run(`globalThis.__agyCapsuleDeck?.ackAlterAction(${owner},${Number(state.alterAction.rev) || 0})??false`);
+            if (acked === 'superseded') return await supersede();
+            if (stopped) break;
+          }
+          if (options.readAlterConfig) {
+            const alt = await Promise.resolve().then(() => options.readAlterConfig()).catch(() => null);
+            if (stopped) break;
+            const sig = alt?.sig || '';
+            if ((state.alter?.sig || '') !== sig) {
+              const applied = await run(`globalThis.__agyCapsuleDeck?.applyAlterConfig(${JSON.stringify(alt?.config ?? null)},${JSON.stringify(sig)},${owner})??false`);
+              if (applied === 'superseded') return await supersede();
+            }
           }
           const childIds = Array.isArray(state.subagentIds) ? state.subagentIds.filter(id => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)) : [];
           const panes = Array.isArray(state.panes)

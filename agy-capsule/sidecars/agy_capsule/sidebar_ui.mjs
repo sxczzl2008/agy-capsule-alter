@@ -6,8 +6,9 @@ import { createMotionThemes } from './motion_themes.mjs';
 import { createVersionPanel } from './version_ui.mjs';
 import { BUBBLE_COLOR_PRESETS } from './bubble_colors.mjs';
 import { QUOTA_PILOT_SIDEBAR_CSS, QUOTA_PILOT_SIDEBAR_STATS_HTML, QUOTA_PILOT_SIDEBAR_SETTINGS_HTML, QUOTA_PILOT_SIDEBAR_SCRIPT } from './quota_pilot_sidebar.mjs';
+import { ALTER_SIDEBAR_CSS, ALTER_SIDEBAR_SETTINGS_HTML, ALTER_SIDEBAR_SCRIPT } from './alter_sidebar.mjs';
 
-export const PANEL_VERSION = 186;
+export const PANEL_VERSION = 187;
 const presentation = createPresentation();
 
 const PV_SVG = {
@@ -999,6 +1000,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     .cdp-notice-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; margin-bottom: 3px; }
     .cdp-notice-title { font-weight: 600; color: var(--foreground, #ebebeb); min-width: 0; }
     ${ide ? '' : QUOTA_PILOT_SIDEBAR_CSS}
+    ${ide ? '' : ALTER_SIDEBAR_CSS}
     #cdp-notice-dismiss { display: grid; place-items: center; flex-shrink: 0; width: 22px; height: 22px; margin: -2px -2px 0 0; border: 0; border-radius: 5px; padding: 0; color: var(--muted-foreground, #8e8e93); background: transparent; cursor: pointer; }
     #cdp-notice-dismiss[hidden] { display: none; }
     #cdp-notice-dismiss:hover { color: var(--foreground, #ebebeb); background: color-mix(in srgb, var(--foreground, #ebebeb) 10%, transparent); }
@@ -1866,6 +1868,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       </div>
     </div>` : ''}
     ${ide ? '' : QUOTA_PILOT_SIDEBAR_SETTINGS_HTML}
+    ${ide ? '' : ALTER_SIDEBAR_SETTINGS_HTML}
   </section>
 
   <section class="settings settings-fx sidebar-view" id="sidebar-fx" role="tabpanel" aria-labelledby="sidebar-tab-fx" tabindex="0" hidden>
@@ -4414,6 +4417,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
         refreshFailures = 0;
         lastData = d;
         window.__agyQuotaPilotSync?.(d.quotaPilot, d.quotaPilotConfig);
+        window.__agyAlterSync?.(d.alterConfig);
         const footerCode = ['missing', 'unreachable'].includes(lastData?.deckCdp) ? 'F1'
           : ({ unverified: 'F2', 'inject-failed': 'F4', 'no-anchor': 'F3' }[d.deckCdp] || '');
         const code = ['S3', 'S4'].includes(d.health?.code) ? d.health.code : footerCode;
@@ -4746,6 +4750,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     }
     updateSidebarPolling();
     ${ide ? '' : QUOTA_PILOT_SIDEBAR_SCRIPT}
+    ${ide ? '' : ALTER_SIDEBAR_SCRIPT}
   </script>
 </body>
 </html>`;
