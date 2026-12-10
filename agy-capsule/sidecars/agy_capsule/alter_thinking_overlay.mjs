@@ -143,7 +143,7 @@ export function createAlterThinkingOverlayRuntime(cssText, hooks = {}) {
   const EXCLUDED_ANCESTOR = 'aside, [data-testid="conversation-row-sidebar"], [role="dialog"], .agy-alt-tr-panel';
   const BLOCK_SEL = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, pre';
   const RUNNING_BTN_SEL = '[data-testid="agent-input-box"] [data-testid="input-cancel-button"], [data-testid="agent-input-box"] [data-testid="stop-button"], [data-testid="input-cancel-button"]';
-  const LIVE_SPIN_SEL = '.shimmer-text-mask, .shimmer-text-content, .animate-pulse, .animate-spin, [data-testid="status-loading-spinner"], [data-testid="status-task-running"]';
+  const LIVE_SPIN_SEL = '.animate-pulse, .animate-spin, [data-testid="status-loading-spinner"], [data-testid="status-task-running"]';
   const FILE_URL_RE = /\bfile:\/\/\/[^\s)\]`"'<>]+/g;
   const TOKEN_RE = /⟪\s*([CL])\s*(\d+)\s*⟫/g;
 
@@ -547,17 +547,25 @@ export function createAlterThinkingOverlayRuntime(cssText, hooks = {}) {
   const isThinkingInProgress = (triggerEl, allTriggers) => {
     if (!triggerEl) return false;
     const label = String(triggerEl.textContent || '').trim();
-    const hasLiveIndicator = Boolean(
-      triggerEl.querySelector?.(LIVE_SPIN_SEL)
-      || triggerEl.getAttribute?.('data-streaming') === 'true'
-      || triggerEl.getAttribute?.('data-state') === 'streaming'
-    );
-    const hasFinishedLabel = /(?:思考了|已思考|Thought\s+for)\s*\d/i.test(label)
-      || /^(?:思考了|已思考|Thought\b)/i.test(label);
-    if (hasFinishedLabel && !hasLiveIndicator) return false;
-    if (hasLiveIndicator) return true;
+    // 1. Authoritative finished-block label ("思考了 21s" / "思考了不到 1 秒" / "Thought for 21s"):
+    // Note: Antigravity keeps static .shimmer-text-mask/.shimmer-text-content spans permanently mounted
+    // even after a thinking sub-block has finished (and even while the overall turn is still working).
+    if (/(?:思考了|已思考|Thought\b)/i.test(label)) return false;
+    // 2. Authoritative in-progress label ("思考中" / "正在思考" / "Thinking...") or explicit streaming attr:
     if (/^(?:正在思考|思考中|Thinking)(?:\.{0,3}|…)?$/i.test(label)) return true;
-    // Fallback for unlabeled/ambiguous trigger at the very tail while host is actively generating
+    if (triggerEl.getAttribute?.('data-streaming') === 'true' || triggerEl.getAttribute?.('data-state') === 'streaming') {
+      return true;
+    }
+    // 3. Explicit spinner/pulse indicator or actively running shimmer CSS animation:
+    if (triggerEl.querySelector?.(LIVE_SPIN_SEL)) return true;
+    const shimmer = triggerEl.querySelector?.('.shimmer-text-track, .shimmer-text-content, .shimmer-text-mask');
+    if (shimmer && typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      const cs = safe(() => window.getComputedStyle(shimmer));
+      if (cs && cs.animationName && cs.animationName !== 'none' && cs.animationPlayState !== 'paused') {
+        return true;
+      }
+    }
+    // 4. Fallback for unlabeled trigger at the very tail of an active turn with no following step yet:
     const isLast = Array.isArray(allTriggers) && allTriggers[allTriggers.length - 1] === triggerEl;
     if (isLast && document.querySelector?.(RUNNING_BTN_SEL)) {
       const wrap = triggerEl.parentElement;

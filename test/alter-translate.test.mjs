@@ -632,8 +632,12 @@ test('Slice 2 settled timing skips in-progress streaming thinking by default, tr
     rt.applyConfig({ thinkingTranslateEnabled: true, thinkingDisplayMode: 'immersive', thinkingTranslateTiming: 'settled' });
     assert.equal(doc.querySelectorAll('.agy-alt-tr-panel').length, 0);
 
-    // 4) Thinking finishes ("思考了 8s", shimmer gone) and stays/is expanded -> translates in settled mode!
-    trigger.textContent = '思考了 8s';
+    // 4) Thinking finishes ("思考了 21s") even while static .shimmer-text-mask/.shimmer-text-content spans stay mounted
+    //    AND overall turn still has input-cancel-button ("正在工作") -> MUST translate immediately in settled mode!
+    const cancelBtn = new MiniEl('button');
+    cancelBtn.setAttribute('data-testid', 'input-cancel-button');
+    doc.body.appendChild(cancelBtn);
+    spin.textContent = '思考了 21s';
     const beforeCount = sent.length;
     rt.sync();
     assert.equal(doc.querySelectorAll('.agy-alt-tr-panel').length, 1);
