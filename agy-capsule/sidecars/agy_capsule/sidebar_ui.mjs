@@ -1,6 +1,7 @@
 import { DEFAULT_SETTINGS } from './settings.mjs';
 import { createPresentation, getPresentationScript } from './ui.mjs';
 import { createUsagePresentation } from './usage_ui.mjs';
+import { createQuotaHistoryPresentation, QUOTA_HISTORY_CSS } from './quota_history_ui.mjs';
 import { EFFORT_BAR_CSS, EFFORT_TRACK_MARKUP } from './effort_bar.mjs';
 import { createMotionThemes } from './motion_themes.mjs';
 import { createVersionPanel } from './version_ui.mjs';
@@ -8,7 +9,7 @@ import { BUBBLE_COLOR_PRESETS } from './bubble_colors.mjs';
 import { QUOTA_PILOT_SIDEBAR_CSS, QUOTA_PILOT_SIDEBAR_STATS_HTML, QUOTA_PILOT_SIDEBAR_SETTINGS_HTML, QUOTA_PILOT_SIDEBAR_SCRIPT } from './quota_pilot_sidebar.mjs';
 import { ALTER_SIDEBAR_CSS, ALTER_SIDEBAR_SETTINGS_HTML, ALTER_SIDEBAR_SCRIPT } from './alter_sidebar.mjs';
 
-export const PANEL_VERSION = 193;
+export const PANEL_VERSION = 194;
 const presentation = createPresentation();
 
 const PV_SVG = {
@@ -67,6 +68,7 @@ const PV_CARD_PREVIEW = {
   </div>`,
   showUsageActivity: `<div class="pv-usage-heat">${[0, 1, 0, 2, 3, 1, 0, 4, 2, 1, 3, 0, 1, 2, 4, 3, 1, 2].map(level => `<i class="usage-cell" data-level="${level}"></i>`).join('')}</div>`,
   showModelUsage: `<div class="pv-usage-bars">${[[5, 3], [8, 2], [4, 6], [9, 5], [6, 2], [10, 7], [7, 4], [3, 2]].map(([lower, upper]) => `<span><i style="height:${upper}px;background:#e86a24"></i><i style="height:${lower}px;background:#388bfd"></i></span>`).join('')}</div>`,
+  showQuotaHistory: `<div class="pv-qh-bars">${[16, 12, 8, 2, 0, 16, 14, 10].map((h, i) => `${i === 5 ? '<span class="pv-qh-reset"></span>' : ''}<span class="pv-qh-col">${h === 0 ? '<i class="pv-qh-gap"></i>' : `<i style="height:${h}px"></i>`}</span>`).join('')}</div>`,
 };
 
 const renderScopeHeader = (scope, titleKey, capsuleKey, sidebarKey) => `
@@ -146,7 +148,22 @@ const PV_CONTEXT_ITEMS = [['turn0', '#d4940a', '14.6K', '3%'], ['read', '#388bfd
 const PV_TURN_ITEMS = [['elapsed', 'turnLabel', '42s'], ['requests', 'turnReqsLabel', '2'], ['thinking', 'turnThinking', '640'], ['write', 'turnWrite', '1.4K']];
 
 export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEASES_URL = '', versionRoute: VERSION_ROUTE = '/api/version',
-  updateRoute: UPDATE_ROUTE = '/api/update', diagnosticSystem = '', ide = null, desktopPet = false }) {
+  updateRoute: UPDATE_ROUTE = '/api/update', diagnosticSystem = '', ide = null, desktopPet = false,
+  composer = {}, routes = {}, quotaExporter = null }) {
+  // Optional cards follow the same handlers the host actually registers. Don't
+  // infer availability from the product name, transient connection or saved prefs.
+  const hasComposer = name => typeof composer[name] === 'function';
+  const hasRoute = path => typeof routes[path] === 'function';
+  const chat = hasComposer('sideChatEnabled');
+  const timeline = hasComposer('readTimeline');
+  const bubbleColors = hasComposer('readBubbleColors') && hasComposer('readDefaultBubbleColor');
+  const launch = hasComposer('readLaunchPanel') && hasRoute('/api/launch-wallpaper');
+  const wallpaper = hasComposer('readBgWallpaper') && hasRoute('/api/bg-wallpaper');
+  const inputPet = hasComposer('readInputPet') && hasRoute('/api/pet-image');
+  const quotaHistory = hasRoute('/api/quota-history');
+  const ideMaintenance = ['check', 'install', 'repair', 'data-directory', 'updates']
+    .filter(action => hasRoute('/api/ide/' + (action === 'updates' ? 'check' : action)))
+    .map(action => `<button type="button" data-ide-action="${action}"${action === 'updates' ? ' aria-pressed="false"' : ''}></button>`).join('');
   return `<!DOCTYPE html>
 <html translate="no">
 <head>
@@ -838,10 +855,10 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     .usage-foot > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .usage-legend { display: inline-flex; flex-shrink: 0; align-items: center; gap: 3px; }
     .usage-nav { display: flex; align-items: center; gap: 4px; min-height: 20px; font-size: 11.5px; color: var(--muted-foreground, #8e8e93); }
-    .usage-nav button[data-usage-shift] { flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 14px; line-height: 1; cursor: pointer; }
-    .usage-nav button[data-usage-shift]:hover:enabled { color: var(--foreground, #ebebeb); background: color-mix(in srgb, var(--foreground, #ebebeb) 8%, transparent); }
-    .usage-nav button[data-usage-shift]:disabled { opacity: .35; cursor: default; }
-    .usage-nav button[data-usage-shift]:focus-visible { outline: 2px solid #388bfd; outline-offset: 1px; }
+    .usage-nav button[data-usage-shift], .usage-nav button[data-qh-shift] { flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 14px; line-height: 1; cursor: pointer; }
+    .usage-nav button[data-usage-shift]:hover:enabled, .usage-nav button[data-qh-shift]:hover:enabled { color: var(--foreground, #ebebeb); background: color-mix(in srgb, var(--foreground, #ebebeb) 8%, transparent); }
+    .usage-nav button[data-usage-shift]:disabled, .usage-nav button[data-qh-shift]:disabled { opacity: .35; cursor: default; }
+    .usage-nav button[data-usage-shift]:focus-visible, .usage-nav button[data-qh-shift]:focus-visible { outline: 2px solid var(--agy-theme-accent, #3b82f6); outline-offset: 1px; }
     .usage-range { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; height: 20px; padding: 0 5px; font-size: 11.5px; line-height: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     button.usage-range { gap: 3px; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; cursor: pointer; transition: background .1s ease, color .1s ease; }
     button.usage-range:hover, button.usage-range[aria-expanded="true"] { color: var(--foreground, #ebebeb); background: color-mix(in srgb, var(--foreground, #ebebeb) 8%, transparent); }
@@ -915,6 +932,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     .usage-tip-v { flex: none; font-weight: 500; color: color-mix(in srgb, var(--foreground, #ebebeb) 92%, transparent); white-space: nowrap; }
     .usage-tip-foot { margin-top: 6px; padding-top: 5px; border-top: 1px solid color-mix(in srgb, var(--border, rgba(142, 142, 147, 0.24)) 70%, transparent); font-size: 10.5px; color: var(--muted-foreground, #8e8e93); overflow-wrap: anywhere; }
     .usage-tip-prose { color: color-mix(in srgb, var(--foreground, #ebebeb) 90%, transparent); overflow-wrap: anywhere; }
+    ${QUOTA_HISTORY_CSS}
     @container stats (width < 420px) {
       .usage-block:not([hidden]) ~ .usage-block:not([hidden]) { padding-top: calc(var(--agy-section-gap, 6px) + 2px); border-top: 1px solid var(--border, rgba(142, 142, 147, 0.24)); }
     }
@@ -1043,7 +1061,13 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     .pv-usage-bars > span { display: flex; flex-direction: column; width: 6px; border-radius: 1.5px 1.5px 0 0; overflow: hidden; }
     .pv-usage-bars i { display: block; }
     [data-setting-card="showUsageActivity"][data-checked="false"] .pv-usage-heat,
-    [data-setting-card="showModelUsage"][data-checked="false"] .pv-usage-bars { opacity: .4; }
+    [data-setting-card="showModelUsage"][data-checked="false"] .pv-usage-bars,
+    [data-setting-card="showQuotaHistory"][data-checked="false"] .pv-qh-bars { opacity: .4; }
+    .pv-qh-bars { display: flex; align-items: flex-end; gap: 2px; height: 18px; transition: opacity .18s ease; }
+    .pv-qh-col { display: flex; align-items: flex-end; width: 4px; height: 100%; }
+    .pv-qh-col > i { display: block; width: 100%; border-radius: 1.5px 1.5px 0 0; background: var(--agy-theme-accent, #3b82f6); }
+    .pv-qh-col > i.pv-qh-gap { height: 100%; border-radius: 1px; background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--muted-foreground, #8e8e93) 22%, transparent) 0 1.5px, transparent 1.5px 3.5px); }
+    .pv-qh-reset { width: 0; height: 18px; border-left: 1px dashed color-mix(in srgb, var(--muted-foreground, #8e8e93) 75%, transparent); }
     ${EFFORT_BAR_CSS}
     .pv-effort-bar { flex: 1 1 76px; min-width: 68px; max-width: 132px; display: flex; align-items: center; }
     .pv-effort-bar .ces-inline { width: 100%; padding-top: 0; }
@@ -1370,6 +1394,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       <section class="stats-usage" id="usage-root" hidden>
         <div class="usage-block" id="usage-activity" hidden></div>
         <div class="usage-block" id="usage-models" hidden></div>
+        <div class="usage-block" id="usage-quota-history" hidden></div>
       </section>
       <div class="usage-calendar" id="usage-calendar" role="dialog" aria-modal="false" hidden></div>
     </div>
@@ -1381,7 +1406,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
   <div class="usage-tooltip" id="usage-tooltip" role="tooltip" hidden></div>
 
   <section class="settings sidebar-view" id="sidebar-settings" role="tabpanel" aria-labelledby="sidebar-tab-settings" tabindex="0" hidden>
-    ${ide ? '<div class="ide-tools" id="ide-maintenance"><button type="button" data-ide-action="check"></button><button type="button" data-ide-action="install"></button><button type="button" data-ide-action="repair"></button><button type="button" data-ide-action="data-directory"></button><button type="button" data-ide-action="updates" aria-pressed="false"></button></div>' : ''}
+    ${ide ? `<div class="ide-tools" id="ide-maintenance">${ideMaintenance}</div>` : ''}
     ${renderCheckCard({ id: 'setting-notify-cdp-restart', helpId: 'notify-cdp-restart', key: 'notifyCdpRestart', tip: 'cdpRestartPreview', checked: DEFAULT_SETTINGS.notifyCdpRestart })}
     ${renderPickCard('settingsLanguage', [
       ['en', '', 'EN'],
@@ -1668,11 +1693,30 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     ])}
     ${renderCheckCard({ id: 'setting-hide-unavailable-quota', key: 'hideUnavailableQuota', checked: DEFAULT_SETTINGS.hideUnavailableQuota })}
     ${renderCheckCard({ id: 'setting-highlight-active-model', key: 'highlightActiveModel', checked: false })}
-    ${!ide ? renderCheckCard({ id: 'setting-export-quota-json', key: 'exportQuotaJson', tip: 'exportQuotaJsonTip', checked: DEFAULT_SETTINGS.exportQuotaJson }) : ''}
+    ${!ide ? `<div class="setting-card metric-setting" data-setting-card="showGeminiResets" data-checked="${DEFAULT_SETTINGS.showGeminiResets}">
+      <div class="setting-head setting-pair-head">
+        <div class="setting-pair-item">
+          <label class="setting-check">
+            <input id="setting-gemini-resets" name="showGeminiResets" type="checkbox" aria-describedby="help-setting-gemini-resets" />
+            <span data-i18n="showGeminiResets"></span>
+          </label>
+        </div>
+        <div class="setting-pair-item" data-setting-card="showGeminiResetsSource" data-checked="${DEFAULT_SETTINGS.showGeminiResetsSource}">
+          <label class="setting-sub-check">
+            <input id="setting-gemini-resets-source" name="showGeminiResetsSource" type="checkbox"${DEFAULT_SETTINGS.showGeminiResetsSource ? ' checked' : ''} />
+            <span data-i18n="showGeminiResetsSource"></span>
+          </label>
+        </div>
+        <span class="setting-help-dot" aria-hidden="true">?</span>
+      </div>
+      <div class="metric-help" id="help-setting-gemini-resets" role="tooltip" data-i18n="showGeminiResetsTip"></div>
+    </div>` : ''}
+    ${typeof quotaExporter?.publish === 'function' ? renderCheckCard({ id: 'setting-export-quota-json', key: 'exportQuotaJson', tip: 'exportQuotaJsonTip', checked: DEFAULT_SETTINGS.exportQuotaJson }) : ''}
 
     ${renderScopeHeader('usage', 'usageSection', 'showUsageCapsule', 'showUsageSidebar')}
     ${renderCheckCard({ id: 'setting-usage-activity', helpId: 'usage-scope', key: 'showUsageActivity', tip: 'usageSectionTip', checked: DEFAULT_SETTINGS.showUsageActivity })}
     ${renderCheckCard({ id: 'setting-model-usage', key: 'showModelUsage', checked: DEFAULT_SETTINGS.showModelUsage })}
+    ${quotaHistory ? renderCheckCard({ id: 'setting-quota-history', helpId: 'quota-history-scope', key: 'showQuotaHistory', tip: 'showQuotaHistoryTip', checked: DEFAULT_SETTINGS.showQuotaHistory }) : ''}
     ${renderCheckCard({ id: 'setting-usage-tooltip-delay', helpId: 'usage-tooltip-delay', key: 'usageTooltipDelay', tip: 'usageTooltipDelayTip', checked: DEFAULT_SETTINGS.usageTooltipDelay })}
 
     ${renderScopeHeader('alert', 'alertCapsuleSection', 'showAlertCapsule', 'showAlertSidebar')}
@@ -1697,10 +1741,10 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       </div>
     </div>
 
-    <div class="settings-scope" data-settings-scope="chat" data-i18n="chatWindowSection"></div>
-    ${renderCheckCard({ id: 'setting-side-chat-capsules', helpId: 'side-chat-capsules', key: 'showSideChatCapsules', tip: 'sideChatCapsulesTip', checked: DEFAULT_SETTINGS.showSideChatCapsules })}
-    ${renderCheckCard({ id: 'setting-timeline', helpId: 'timeline', key: 'showTimeline', tip: 'showTimelineTip', checked: DEFAULT_SETTINGS.showTimeline })}
-    <div class="setting-card pv-bubble-card metric-setting" data-setting-card="customBubbleColorEnabled" data-checked="${DEFAULT_SETTINGS.customBubbleColorEnabled}">
+    ${chat || timeline || bubbleColors ? '<div class="settings-scope" data-settings-scope="chat" data-i18n="chatWindowSection"></div>' : ''}
+    ${chat ? renderCheckCard({ id: 'setting-side-chat-capsules', helpId: 'side-chat-capsules', key: 'showSideChatCapsules', tip: 'sideChatCapsulesTip', checked: DEFAULT_SETTINGS.showSideChatCapsules }) : ''}
+    ${timeline ? renderCheckCard({ id: 'setting-timeline', helpId: 'timeline', key: 'showTimeline', tip: 'showTimelineTip', checked: DEFAULT_SETTINGS.showTimeline }) : ''}
+    ${bubbleColors ? `<div class="setting-card pv-bubble-card metric-setting" data-setting-card="customBubbleColorEnabled" data-checked="${DEFAULT_SETTINGS.customBubbleColorEnabled}">
       <div class="setting-head">
         <div class="pv-bubble-left">
           <label class="setting-check">
@@ -1715,9 +1759,9 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
         <div class="pv-bubble-msg" data-i18n="bubblePreviewUser"></div>
         <div class="pv-bubble-reply" data-i18n="bubblePreviewAgent"></div>
       </div>
-    </div>
+    </div>` : ''}
 
-    <div class="settings-scope" data-settings-scope="launch" data-i18n="launchSection"></div>
+    ${launch ? `<div class="settings-scope" data-settings-scope="launch" data-i18n="launchSection"></div>
     ${renderCheckCard({ id: 'setting-launch-panel', helpId: 'launch-panel', key: 'launchPanel', tip: 'launchPanelTip', checked: DEFAULT_SETTINGS.launchPanel })}
     <div class="setting-card pv-launch-card" id="setting-launch-options"${DEFAULT_SETTINGS.launchPanel ? '' : ' hidden'}>
       <div class="pv-launch-row" data-setting-card="launchWallpaper">
@@ -1795,9 +1839,9 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
           <select name="launchModelsStyle" data-setting-card="launchModelsStyle"><option value="vertical" data-i18n="launchModelsVertical"></option><option value="horizontal" data-i18n="launchModelsHorizontal"></option></select>
         </span>
       </div>
-    </div>
+    </div>` : ''}
 
-    <div class="settings-scope" data-settings-scope="wallpaper" data-i18n="bgWallpaperSection"></div>
+    ${wallpaper ? `<div class="settings-scope" data-settings-scope="wallpaper" data-i18n="bgWallpaperSection"></div>
     ${renderCheckCard({ id: 'setting-bg-wallpaper', key: 'bgWallpaperEnabled', checked: DEFAULT_SETTINGS.bgWallpaperEnabled })}
     <div class="setting-card pv-launch-card" id="setting-bg-wallpaper-options"${DEFAULT_SETTINGS.bgWallpaperEnabled ? '' : ' hidden'} data-input-setting="bgFocusX">
       <div class="pv-launch-row metric-setting" data-setting-card="bgWallpaper" data-input-setting="bgFocusY">
@@ -1829,11 +1873,11 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
           <span class="pv-launch-end pv-launch-lo">0px</span><input name="bgBlur" type="range" min="0" max="24" step="1" /><span class="pv-bg-val" id="bg-blur-val">0px</span>
         </label>
       </div>
-    </div>
+    </div>` : ''}
 
-    <div class="settings-scope" data-settings-scope="pet" data-i18n="inputPetSection"></div>
+    ${desktopPet || inputPet ? '<div class="settings-scope" data-settings-scope="pet" data-i18n="inputPetSection"></div>' : ''}
     ${desktopPet ? renderCheckCard({ id: 'setting-desktop-pet', helpId: 'desktop-pet', key: 'showDesktopPet', tip: 'desktopPetTip', checked: DEFAULT_SETTINGS.showDesktopPet }) : ''}
-    ${renderCheckCard({ id: 'setting-input-pet', helpId: 'input-pet', key: 'inputPet', tip: 'inputPetTip', checked: DEFAULT_SETTINGS.inputPet })}
+    ${inputPet ? `${renderCheckCard({ id: 'setting-input-pet', helpId: 'input-pet', key: 'inputPet', tip: 'inputPetTip', checked: DEFAULT_SETTINGS.inputPet })}
     <div class="setting-card pv-launch-card" id="setting-pet-options"${DEFAULT_SETTINGS.inputPet ? '' : ' hidden'}>
       <label class="pv-launch-row" data-setting-card="inputPetKind"><span class="setting-label" data-i18n="inputPetKind"></span>
         <select name="inputPetKind"><option value="sprite" data-i18n="inputPetKindSprite"></option><option value="custom" data-i18n="inputPetKindCustom"></option></select>
@@ -1851,7 +1895,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
         <div class="pv-launch-row" data-pet-state="sleeping"><span class="setting-label" data-i18n="petState_sleeping"></span><span class="pv-launch-note" role="status" hidden></span><span class="pv-launch-actions"><label class="pv-launch-btn"><input type="file" accept="image/*" data-pet-file="sleeping" /><span data-i18n="launchWallpaperPick"></span></label><button type="button" class="pv-launch-btn" data-pet-remove="sleeping" hidden><span data-i18n="launchWallpaperRemove"></span></button></span></div>
         <div class="pv-launch-note" data-i18n="inputPetCustomHint"></div>
       </div>
-    </div>
+    </div>` : ''}
 
     ${!ide ? `<div class="settings-scope" data-settings-scope="ssh" data-i18n="sshSection"></div>
     ${renderCheckCard({ id: 'setting-ssh-bridge', helpId: 'ssh-bridge', key: 'sshBridgeEnabled', tip: 'sshBridgeTip', checked: DEFAULT_SETTINGS.sshBridgeEnabled })}
@@ -2007,6 +2051,8 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     ${getPresentationScript()}
     const presentation = globalThis.__agyCapsulePresentation;
     const usageUi = (${createUsagePresentation.toString()})(presentation.formatTokens, presentation.escapeHtml);
+    const quotaHistoryUi = (${createQuotaHistoryPresentation.toString()})(presentation.formatGroupTitle, presentation.escapeHtml);
+    const quotaHistorySupported = ${quotaHistory};
     const motionThemesApi = (${createMotionThemes.toString()})();
     const FX_ICONS = ${JSON.stringify(FX_ICON_SVG)};
     ${renderFieldEditor.toString()}
@@ -2041,7 +2087,16 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     let usageAnchor = null;
     let usageCalendarOpen = false;
     let usageCalendarCursor = null;
-    const usageKeys = { activity: '', models: '' };
+    const usageKeys = { activity: '', models: '', quotaHistory: '' };
+    let qhData = null;
+    let qhDueAt = 0;
+    let qhBusy = false;
+    let qhPool = '';
+    let qhWindow = '5h';
+    let qhShift = 0;
+    let qhConfirmClear = false;
+    let qhConfirmTimer = null;
+    let qhClearError = false;
     let usageTipTarget = null;
     let usageTipTimer = null;
     let usageTipPending = null;
@@ -2168,11 +2223,19 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     }
     function usageBlocks() {
       const enabled = prefs.showUsageSidebar !== false;
-      return { activity: enabled && prefs.showUsageActivity === true, models: enabled && prefs.showModelUsage === true };
+      return {
+        activity: enabled && prefs.showUsageActivity === true,
+        models: enabled && prefs.showModelUsage === true,
+        quotaHistory: enabled && quotaHistorySupported && prefs.showQuotaHistory === true,
+      };
+    }
+    function usageTokensEnabled() {
+      const shown = usageBlocks();
+      return shown.activity || shown.models;
     }
     function usageEnabled() {
       const shown = usageBlocks();
-      return shown.activity || shown.models;
+      return shown.activity || shown.models || shown.quotaHistory;
     }
     function positionUsageCalendar() {
       const cal = document.getElementById('usage-calendar');
@@ -2248,6 +2311,27 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
         hideUsageTip();
         block.innerHTML = name === 'activity' ? usageUi.activityHtml(usageData, views.activity) : usageUi.modelsHtml(usageData, views.models);
       }
+      const qhBlock = document.getElementById('usage-quota-history');
+      if (qhBlock) {
+        if (qhBlock.hidden === shown.quotaHistory) qhBlock.hidden = !shown.quotaHistory;
+        if (shown.quotaHistory) {
+          const qhViewOpts = {
+            pool: qhPool,
+            window: qhWindow,
+            shift: qhShift,
+            language: document.body.dataset.language,
+            confirmClear: qhConfirmClear,
+            clearError: qhClearError,
+            nowSec: qhData?.nowSec || Math.floor(Date.now() / 1000),
+          };
+          const qhKey = JSON.stringify([qhData, qhViewOpts]);
+          if (qhKey !== usageKeys.quotaHistory) {
+            usageKeys.quotaHistory = qhKey;
+            hideUsageTip();
+            qhBlock.innerHTML = quotaHistoryUi.quotaHistoryHtml(qhData, qhViewOpts);
+          }
+        }
+      }
       if (usageCalendarOpen) renderUsageCalendar();
     }
     function isSidebarVisible() {
@@ -2255,7 +2339,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       return !document.hidden && window.innerWidth > 0 && window.innerHeight > 0;
     }
     async function refreshUsage() {
-      if (!isSidebarVisible() || usageBusy || savingSettings || panelLocked || !usageEnabled() || sidebarView !== 'stats' || Date.now() < usageDueAt) return;
+      if (!isSidebarVisible() || usageBusy || savingSettings || panelLocked || !usageTokensEnabled() || sidebarView !== 'stats' || Date.now() < usageDueAt) return;
       usageBusy = true;
       try {
         const urlParams = new URLSearchParams(window.location.search);
@@ -2273,7 +2357,75 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
         usageBusy = false;
       }
     }
+    async function refreshQuotaHistory() {
+      if (!isSidebarVisible() || qhBusy || savingSettings || panelLocked || !usageBlocks().quotaHistory || sidebarView !== 'stats' || Date.now() < qhDueAt) return;
+      qhBusy = true;
+      try {
+        const d = await (await postApi('/api/quota-history', {}, AbortSignal.timeout(10000))).json();
+        if (d?.enabled === false) { qhDueAt = 0; return; }
+        if (!Array.isArray(d.pools)) throw new Error('quota history unavailable');
+        qhData = d;
+        qhDueAt = Date.now() + 60000;
+        renderUsage();
+      } catch {
+        qhDueAt = Date.now() + 10000;
+      } finally {
+        qhBusy = false;
+      }
+    }
+    async function clearQuotaHistory() {
+      if (!quotaHistorySupported || qhBusy) return;
+      qhBusy = true;
+      try {
+        const d = await (await postApi('/api/quota-history', { action: 'clear' }, AbortSignal.timeout(10000))).json();
+        if (!d || d.ok === false || d.cleared !== true) {
+          qhClearError = true;
+          if (Array.isArray(d?.pools)) qhData = d;
+          renderUsage();
+          return;
+        }
+        qhClearError = false;
+        if (Array.isArray(d?.pools)) qhData = d;
+        else qhData = { version: 1, nowSec: Math.floor(Date.now() / 1000), pools: [] };
+        qhShift = 0;
+        qhDueAt = Date.now() + 60000;
+        renderUsage();
+      } catch {
+        qhClearError = true;
+        renderUsage();
+      } finally {
+        qhBusy = false;
+      }
+    }
     document.getElementById('usage-root').addEventListener('click', event => {
+      const qhControl = event.target?.closest?.('[data-qh-window], [data-qh-pool], [data-qh-shift], [data-qh-clear]');
+      const qhDs = qhControl && !qhControl.disabled ? qhControl.dataset : null;
+      if (qhDs && ('qhWindow' in qhDs || 'qhPool' in qhDs || 'qhShift' in qhDs || 'qhClear' in qhDs)) {
+        if ('qhClear' in qhDs) {
+          if (qhConfirmClear) {
+            if (qhConfirmTimer) { clearTimeout(qhConfirmTimer); qhConfirmTimer = null; }
+            qhConfirmClear = false;
+            void clearQuotaHistory();
+          } else {
+            qhClearError = false;
+            qhConfirmClear = true;
+            if (qhConfirmTimer) clearTimeout(qhConfirmTimer);
+            qhConfirmTimer = setTimeout(() => { qhConfirmTimer = null; qhConfirmClear = false; renderUsage(); }, 4000);
+            renderUsage();
+          }
+          return;
+        }
+        qhClearError = false;
+        const { qhWindow: winVal, qhPool: poolVal, qhShift: shiftVal } = qhDs;
+        if (winVal) { qhWindow = winVal; qhShift = 0; }
+        if (poolVal) { qhPool = poolVal; qhShift = 0; }
+        if (shiftVal) { qhShift = Math.min(0, qhShift + Number(shiftVal)); }
+        qhConfirmClear = false;
+        renderUsage();
+        const usedQh = document.querySelector(winVal ? '[data-qh-window="' + winVal + '"]' : poolVal ? '[data-qh-pool="' + poolVal + '"]' : '[data-qh-shift="' + shiftVal + '"]');
+        (usedQh?.disabled ? document.querySelector('[data-qh-shift]:enabled') : usedQh)?.focus();
+        return;
+      }
       const control = event.target?.closest?.('[data-usage-scale], [data-usage-period], [data-usage-shift], [data-usage-calendar-toggle]');
       if (!control || control.disabled) return;
       if ('usageCalendarToggle' in control.dataset) {
@@ -3243,10 +3395,11 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       for (const k of ['showCacheHitInFooter', 'showSpeed']) setDim(k, !sessCap);
       for (const k of ['cacheIndicator', 'showCacheWarnings', 'showContextWarnings', 'showCompactionCount', 'showContextBreakdown', 'showRequestMetrics', 'showTurnMetrics', 'showConversationUsage']) setDim(k, sessBothOff);
       const quotaBothOff = prefs.showQuotaCapsule === false && prefs.showQuotaSidebar === false;
+      setDim('showGeminiResets', prefs.showQuotaCapsule === false);
       for (const k of ['quotaIndicator', 'resetFormat', 'hideUnavailableQuota', 'highlightActiveModel']) setDim(k, quotaBothOff);
       const usageCap = prefs.showUsageCapsule === true;
       const usageSide = prefs.showUsageSidebar === true;
-      for (const k of ['showUsageActivity', 'showModelUsage']) setDim(k, !usageSide);
+      for (const k of ['showUsageActivity', 'showModelUsage', 'showQuotaHistory']) setDim(k, !usageSide);
       setDim('usageTooltipDelay', !usageCap && !usageSide);
       const alertBothOff = prefs.showAlertCapsule === false && prefs.showAlertSidebar === false;
       for (const k of ['showRequestErrors', 'showQueueWarnings']) setDim(k, alertBothOff);
@@ -3370,9 +3523,9 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     }
     let pendingPatch = null;
     let savedUsageTouched = false;
-    function touchesUsageSetting(patch) { return patch != null && ('showUsageActivity' in patch || 'showModelUsage' in patch || 'showUsageSidebar' in patch); }
+    function touchesUsageSetting(patch) { return patch != null && ('showUsageActivity' in patch || 'showModelUsage' in patch || 'showQuotaHistory' in patch || 'showUsageSidebar' in patch); }
     async function saveSettings(patch) {
-        if (patch != null && !('showUsageSidebar' in patch) && (patch.showUsageActivity === true || patch.showModelUsage === true)) {
+        if (patch != null && !('showUsageSidebar' in patch) && (patch.showUsageActivity === true || patch.showModelUsage === true || patch.showQuotaHistory === true)) {
           patch = { ...patch, showUsageSidebar: true };
         }
         if (touchesUsageSetting(patch)) savedUsageTouched = true;
@@ -3413,8 +3566,14 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
           savingSettings = false;
           updateControlState();
           if (triggerUsage && usageEnabled()) {
-            usageDueAt = 0;
-            void refreshUsage();
+            if (usageTokensEnabled()) {
+              usageDueAt = 0;
+              void refreshUsage();
+            }
+            if (usageBlocks().quotaHistory) {
+              qhDueAt = 0;
+              void refreshQuotaHistory();
+            }
           }
         }
     }
@@ -3544,6 +3703,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       if (launchCropBtn) launchCropBtn.hidden = activeId === 'none' || !activeItem || activeItem.kind === 'html';
     }
     async function loadLaunchGallery() {
+      if (!launchGridEl) return;
       launchGalleryLoaded = true;
       try {
         const res = await postApi('/api/launch-wallpaper', { action: 'list' });
@@ -3654,6 +3814,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       if (bgCropBtn) bgCropBtn.hidden = activeId === 'none' || !activeItem;
     }
     async function loadBgGallery() {
+      if (!bgGridEl) return;
       bgGalleryLoaded = true;
       try {
         const res = await postApi('/api/bg-wallpaper', { action: 'list' });
@@ -4403,6 +4564,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       };
       // The usage history keeps its own, slower pace and never holds up this poll.
       void refreshUsage();
+      void refreshQuotaHistory();
       try {
         const projectId = window.sidecar?.projectId ?? new URLSearchParams(location.search).get('projectId');
         const res = await postApi('/api/context', { conversationId: convId, projectId }, AbortSignal.timeout(6000), isCurrent);
