@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import {
   createSshCdpBridge,
   isRemoteSshHubSession,
+  listAntigravitySshTargets,
   parseAntigravitySshCommand,
   parseSshTargets,
 } from '../agy-capsule/sidecars/agy_capsule/ssh_cdp_bridge.mjs';
@@ -295,4 +296,91 @@ test('sidebar settings ship SSH bridge toggle enabled by default with restart co
 
   const ideHtml = createSidebarHtml({ version: 'test', ide: { nonce: 'abc', bridge: () => {} } });
   assert.doesNotMatch(ideHtml, /id="setting-ssh-bridge"/);
+});
+
+test('win32 listAntigravitySshTargets uses tasklist fast-path to skip PowerShell when no ssh.exe exists', async () => {
+  const calls = [];
+  const noSsh = await listAntigravitySshTargets('win32', async (bin, args) => {
+    calls.push({ bin, args });
+    if (/tasklist\.exe$/i.test(bin)) {
+      return { stdout: 'INFO: No tasks are running which match the specified criteria.\r\n' };
+    }
+    throw new Error('powershell.exe must not run when no ssh.exe is present');
+  });
+  assert.deepEqual(noSsh, []);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].bin, /tasklist\.exe$/i);
+
+  const callsWithSsh = [];
+  const withSsh = await listAntigravitySshTargets('win32', async (bin, args) => {
+    callsWithSsh.push({ bin, args });
+    if (/tasklist\.exe$/i.test(bin)) {
+      return { stdout: '"ssh.exe","4321","Console","1","4,200 K"\r\n' };
+    }
+    return {
+      stdout: 'C:\\Windows\\System32\\OpenSSH\\ssh.exe -l dev -p2200 gpu-box --workspace_id agy-hub-ssh\r\n',
+    };
+  });
+  assert.deepEqual(withSsh, [{ target: 'gpu-box', extraArgs: ['-l', 'dev', '-p', '2200'] }]);
+  assert.equal(callsWithSsh.length, 2);
+  assert.match(callsWithSsh[0].bin, /tasklist\.exe$/i);
+  assert.equal(callsWithSsh[1].bin, 'powershell.exe');
+
+  const fallbackCalls = [];
+  const fallback = await listAntigravitySshTargets('win32', async (bin) => {
+    fallbackCalls.push(bin);
+    if (/tasklist\.exe$/i.test(bin)) throw new Error('tasklist unavailable');
+    return { stdout: 'ssh -T -D 127.0.0.1:51039 -o ExitOnForwardFailure=yes -o RemoteCommand=none -- devbox sh -s\n' };
+  });
+  assert.deepEqual(fallback, [{ target: 'devbox', extraArgs: [] }]);
+  assert.equal(fallbackCalls.length, 2);
+});
+
+test('createSshCdpBridge backs off polling interval while idle and resets to fast interval once active', async () => {
+  const delays = [];
+  const callbacks = [];
+  let targets = [];
+  const bridge = createSshCdpBridge({
+    isRemoteHost: false,
+    intervalMs: 4000,
+    idleMaxIntervalMs: 15_000,
+    getPrefs: () => ({ sshBridgeEnabled: true, sshBridgeTargets: '' }),
+    readPortImpl: () => '51454',
+    discoverTargetsImpl: async () => targets,
+    spawnImpl: () => {
+      const proc = new EventEmitter();
+      proc.pid = 777;
+      proc.exitCode = null;
+      proc.killed = false;
+      proc.stderr = new EventEmitter();
+      proc.stdin = { end() { proc.exitCode = 0; queueMicrotask(() => proc.emit('exit', 0)); } };
+      proc.kill = () => { proc.killed = true; proc.exitCode = 143; queueMicrotask(() => proc.emit('exit', 143)); };
+      return proc;
+    },
+    schedule(cb, ms) {
+      delays.push(ms);
+      callbacks.push(cb);
+      return { unref() {} };
+    },
+    cancel() {},
+  });
+
+  bridge.start();
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(delays, [4000]);
+
+  callbacks.shift()();
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(delays, [4000, 8000]);
+
+  callbacks.shift()();
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(delays, [4000, 8000, 15_000]);
+
+  targets = [{ target: 'gpu-box', extraArgs: [] }];
+  callbacks.shift()();
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(delays, [4000, 8000, 15_000, 4000]);
+
+  await bridge.stop();
 });

@@ -193,10 +193,28 @@ function readLocalCdpPort(portFile) {
   }
 }
 
-async function listAntigravitySshTargets(platform, execFileImpl) {
+function resolveWinSystemBin(exe) {
+  return process.env.SystemRoot ? join(process.env.SystemRoot, 'System32', exe) : exe;
+}
+
+export async function listAntigravitySshTargets(platform, execFileImpl = execAsync) {
   try {
     let stdout = '';
     if (platform === 'win32') {
+      // Fast native pre-check: avoid cold-starting PowerShell + WMI when no ssh.exe is running.
+      let mayHaveSsh = true;
+      try {
+        const check = await execFileImpl(
+          resolveWinSystemBin('tasklist.exe'),
+          ['/FI', 'IMAGENAME eq ssh.exe', '/NH', '/FO', 'CSV'],
+          { encoding: 'utf8', timeout: 2000, windowsHide: true, maxBuffer: 64 * 1024 },
+        );
+        mayHaveSsh = /^\s*"ssh\.exe"\s*,/im.test(String(check?.stdout || ''));
+      } catch {
+        // If tasklist.exe fails for any reason, fall back to the PowerShell CIM query below.
+        mayHaveSsh = true;
+      }
+      if (!mayHaveSsh) return [];
       const script = "Get-CimInstance Win32_Process -Filter \"Name='ssh.exe'\" -ErrorAction SilentlyContinue | ForEach-Object { $_.CommandLine }";
       const res = await execFileImpl('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
         encoding: 'utf8', timeout: 3000, windowsHide: true, maxBuffer: 256 * 1024,
@@ -239,15 +257,45 @@ export function createSshCdpBridge(options = {}) {
   const sshBin = options.sshBin || env.AGY_SSH_BIN || 'ssh';
   const now = options.now || Date.now;
   const intervalMs = options.intervalMs ?? 4000;
+  const idleMaxIntervalMs = Math.max(intervalMs, options.idleMaxIntervalMs ?? 15_000);
+  const schedule = options.schedule || setTimeout;
+  const cancel = options.cancel || clearTimeout;
   const remoteHost = options.isRemoteHost ?? isRemoteSshHubSession(productRoots, env);
 
   // key => { target, extraArgs, port, proc, status, error, nextRetryAt, delayMs, stopping }
   const tunnels = new Map();
   let timer = null;
+  let started = false;
   let stopped = false;
   let busy = false;
+  let currentIntervalMs = intervalMs;
   let lastLocalPort = null;
   let lastMode = 'auto';
+
+  function armTimer(delayMs) {
+    if (timer) { cancel(timer); timer = null; }
+    if (stopped || !started || remoteHost) return;
+    timer = schedule(() => {
+      timer = null;
+      void sync();
+    }, delayMs);
+    timer?.unref?.();
+  }
+
+  function nextPollDelayMs() {
+    const prefs = getPrefs() || {};
+    if (prefs.sshBridgeEnabled !== true || !lastLocalPort) {
+      currentIntervalMs = intervalMs;
+      return idleMaxIntervalMs;
+    }
+    if (tunnels.size > 0) {
+      currentIntervalMs = intervalMs;
+      return intervalMs;
+    }
+    const delay = currentIntervalMs;
+    currentIntervalMs = Math.min(idleMaxIntervalMs, Math.max(intervalMs, currentIntervalMs * 2));
+    return delay;
+  }
 
   function killTunnel(entry) {
     if (!entry) return Promise.resolve();
@@ -401,11 +449,15 @@ export function createSshCdpBridge(options = {}) {
       return status();
     } finally {
       busy = false;
+      if (started && !stopped && !remoteHost) {
+        armTimer(nextPollDelayMs());
+      }
     }
   }
 
   async function restart() {
     if (stopped) return status();
+    currentIntervalMs = intervalMs;
     await stopAllTunnels();
     return await sync();
   }
@@ -439,16 +491,17 @@ export function createSshCdpBridge(options = {}) {
   }
 
   function start() {
-    if (stopped || timer || remoteHost) return;
+    if (stopped || started || remoteHost) return;
+    started = true;
+    currentIntervalMs = intervalMs;
     void sync();
-    timer = setInterval(() => { void sync(); }, intervalMs);
-    timer.unref?.();
   }
 
   async function stop() {
     if (stopped) return;
     stopped = true;
-    if (timer) { clearInterval(timer); timer = null; }
+    started = false;
+    if (timer) { cancel(timer); timer = null; }
     await stopAllTunnels();
   }
 

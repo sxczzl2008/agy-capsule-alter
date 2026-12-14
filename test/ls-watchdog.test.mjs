@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startLsWatchdog, createOwnerProbe } from '../agy-capsule/sidecars/agy_capsule/ls_watchdog.mjs';
+import {
+  startLsWatchdog,
+  createOwnerProbe,
+  parseTasklistCsv,
+  checkWinProcessFast,
+} from '../agy-capsule/sidecars/agy_capsule/ls_watchdog.mjs';
 
 const refused = () => new TypeError('fetch failed', { cause: Object.assign(new Error(), { code: 'ECONNREFUSED' }) });
 const timeout = () => new DOMException('timed out', 'TimeoutError');
@@ -94,4 +99,74 @@ test('bind the actual ancestor once: late discovery, same owner, inaccessible id
   await f.advance(30_000); assert.deepEqual(f.exits, [{ now: 510_000, reason: 'language server gone' }]);
   assert.equal(f.probes, 0, 'a new HTTP listener cannot vote for the old owner');
   assert.equal(binds, 3, 'never adopt the replacement');
+});
+
+test('win32 fastCheck skips PowerShell rows between periodic full StartTime verifications and falls back on mismatch', async () => {
+  assert.deepEqual(
+    parseTasklistCsv('"language_server.exe","12992","Console","1","321,964 K"\r\nINFO: ignored\r\n'),
+    [{ image: 'language_server.exe', pid: 12992 }],
+  );
+  assert.equal(
+    await checkWinProcessFast({ pid: 12992, name: 'language_server' }, async () => ({
+      stdout: '"language_server.exe","12992","Console","1","321,964 K"\r\n',
+    })),
+    true,
+  );
+  assert.equal(
+    await checkWinProcessFast({ pid: 12992, name: 'language_server' }, async () => ({
+      stdout: '"notepad.exe","12992","Console","1","4,000 K"\r\n',
+    })),
+    false,
+  );
+
+  const worker = { pid: process.pid, name: 'node', birth: 100n };
+  let current = { pid: 51, name: 'language_server', birth: 80n };
+  let now = 0;
+  let fullRowsCalls = 0;
+  let fastCalls = 0;
+  let fastMatch = true;
+
+  const probe = createOwnerProbe({
+    exists() {},
+    now: () => now,
+    fullVerifyIntervalMs: 600_000,
+    rows(pid, ancestors) {
+      fullRowsCalls++;
+      if (ancestors) return [worker, current];
+      assert.equal(pid, current.pid);
+      return [current];
+    },
+    async fastCheck(owner) {
+      fastCalls++;
+      assert.equal(owner.pid, 51);
+      return fastMatch;
+    },
+  });
+
+  // Initial bind runs full rows once.
+  assert.equal(await probe(), 'alive');
+  assert.equal(fullRowsCalls, 1);
+  assert.equal(fastCalls, 0);
+
+  // Within 10 minutes, steady-state ticks use fastCheck and skip PowerShell rows completely.
+  now = 30_000;
+  assert.equal(await probe(), 'alive');
+  now = 570_000;
+  assert.equal(await probe(), 'alive');
+  assert.equal(fastCalls, 2);
+  assert.equal(fullRowsCalls, 1);
+
+  // At 10 minutes, periodic full verification runs to confirm StartTime (birth).
+  now = 600_000;
+  assert.equal(await probe(), 'alive');
+  assert.equal(fullRowsCalls, 2);
+  assert.equal(fastCalls, 2);
+
+  // If fastCheck detects a mismatch (or fails), it immediately falls back to full rows and catches PID reuse.
+  now = 630_000;
+  fastMatch = false;
+  current = { pid: 51, name: 'other_proc', birth: 200n };
+  assert.equal(await probe(), 'gone');
+  assert.equal(fastCalls, 3);
+  assert.equal(fullRowsCalls, 3);
 });

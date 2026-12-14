@@ -7,6 +7,42 @@ import { loopbackFetch } from './loopback_fetch.mjs';
 const exec = promisify(execFile);
 const procOptions = { encoding: 'utf8', timeout: 3000, windowsHide: true, maxBuffer: 32 * 1024 };
 const lsName = /^language_server(?:_[a-z0-9_-]+)?(?:\.exe)?$/i;
+const DEFAULT_WIN_FULL_VERIFY_MS = 10 * 60 * 1000;
+
+function normalizeProcName(name) {
+  return String(name || '').trim().replace(/\.exe$/i, '').toLowerCase();
+}
+
+export function parseTasklistCsv(stdout) {
+  const rows = [];
+  for (const raw of String(stdout || '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line.startsWith('"')) continue;
+    const match = /^"([^"]+)","(\d+)"/.exec(line);
+    if (!match) continue;
+    rows.push({ image: match[1], pid: Number(match[2]) });
+  }
+  return rows;
+}
+
+// Fast native win32 liveness/name check via tasklist.exe (no PowerShell CLR or WMI).
+// Returns true ONLY when the exact PID is still running under the expected image name;
+// any mismatch or error returns false so the caller falls back to full PowerShell verification.
+export async function checkWinProcessFast(owner, execImpl = exec) {
+  if (!owner || !Number.isSafeInteger(owner.pid) || owner.pid <= 0) return false;
+  const bin = process.env.SystemRoot
+    ? join(process.env.SystemRoot, 'System32', 'tasklist.exe')
+    : 'tasklist.exe';
+  try {
+    const { stdout } = await execImpl(bin, ['/FI', `PID eq ${owner.pid}`, '/NH', '/FO', 'CSV'], {
+      encoding: 'utf8', timeout: 2000, windowsHide: true, maxBuffer: 16 * 1024,
+    });
+    const expected = normalizeProcName(owner.name);
+    return parseTasklistCsv(stdout).some(r => r.pid === owner.pid && normalizeProcName(r.image) === expected);
+  } catch {
+    return false;
+  }
+}
 
 // Read the actual launch chain, not the latest hub file or current port owner.
 // Stop at a reused parent PID; birth values are comparable only on the same OS.
@@ -23,7 +59,7 @@ async function processRows(pid, ancestors) {
         $row=Get-CimInstance Win32_Process -Filter "ProcessId=$n" -Property ParentProcessId
         if(!$row -or $p.HasExited){break}; $n=$row.ParentProcessId
       }`;
-    const shell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const shell = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const { stdout } = await exec(shell, ['-NoProfile', '-NonInteractive', '-Command', script], procOptions);
     return stdout.trim().split(/\r?\n/).filter(Boolean).map(line => {
       const [id, birth, name] = line.split('|');
@@ -55,19 +91,32 @@ async function processRows(pid, ancestors) {
   return rows;
 }
 
-export function createOwnerProbe({ rows = processRows, exists = pid => process.kill(pid, 0) } = {}) {
-  let owner, gone = false;
+export function createOwnerProbe({
+  rows,
+  exists = pid => process.kill(pid, 0),
+  fastCheck,
+  now = () => performance.now(),
+  fullVerifyIntervalMs = DEFAULT_WIN_FULL_VERIFY_MS,
+  platform = process.platform,
+} = {}) {
+  const customRows = typeof rows === 'function';
+  const rowsImpl = customRows ? rows : processRows;
+  const fastCheckImpl = fastCheck !== undefined
+    ? fastCheck
+    : (!customRows && platform === 'win32' ? checkWinProcessFast : null);
+  let owner, gone = false, lastFullVerifyAt = 0;
   return async () => {
     if (gone) return 'gone';
     try {
       if (!owner) {
-        const chain = await rows(process.pid, true);
+        const chain = await rowsImpl(process.pid, true);
         if (chain[0]?.pid !== process.pid) return 'unbound';
         for (let i = 1; i < chain.length; i++) {
           const row = chain[i];
           if (row.birth > chain[i - 1].birth) break;
           if (lsName.test(row.name)) {
             owner = row; gone = !!row.dead;
+            lastFullVerifyAt = now();
             console.log('[agy-capsule] watchdog bound to original language server');
             break;
           }
@@ -75,8 +124,12 @@ export function createOwnerProbe({ rows = processRows, exists = pid => process.k
         return gone ? 'gone' : owner ? 'alive' : 'unbound';
       }
       exists(owner.pid); // ESRCH means gone; EPERM is not evidence of death.
-      const [actual] = await rows(owner.pid, false);
+      if (fastCheckImpl && now() - lastFullVerifyAt < fullVerifyIntervalMs) {
+        if (await fastCheckImpl(owner)) return 'alive';
+      }
+      const [actual] = await rowsImpl(owner.pid, false);
       if (!actual) return 'unknown';
+      lastFullVerifyAt = now();
       gone = !!actual.dead || actual.birth !== owner.birth || actual.name !== owner.name;
       return gone ? 'gone' : 'alive';
     } catch (error) {
