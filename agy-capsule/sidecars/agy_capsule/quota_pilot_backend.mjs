@@ -124,6 +124,12 @@ export function detectActiveMode(env = process.env, cloudPaygo = false, bootByok
   return 'ultra';
 }
 
+export function shouldAutoPollCliQuota({ activeMode, hasUltraGroups } = {}) {
+  // In Vertex/BYOK mode the desktop host summary does not carry personal Ultra quota;
+  // in Ultra mode with cached quota, rely on host pushes + manual refresh instead of waking agy.exe while idle.
+  return activeMode !== 'ultra' || !hasUltraGroups;
+}
+
 function summarizeUltra(groups, observedAt, source) {
   if (!Array.isArray(groups) || !groups.length) {
     return { available: false, observedAt: observedAt || 0, source: source || 'none', gemini5hPct: null, geminiWkPct: null, gemini5hReset: '', geminiWkReset: '', minGeminiPct: null, groups: [] };
@@ -471,6 +477,8 @@ export function createQuotaPilotBackend({
     const childEnv = { ...env };
     // Always strip AGY_ADC_AUTH so agy usage --json reads Ultra subscription quotas even while desktop runs in Vertex mode!
     delete childEnv.AGY_ADC_AUTH;
+    // agy.exe checks exact string "true" for AGY_CLI_DISABLE_AUTO_UPDATE; disabling prevents detached --bg-updater -> --version console flashes on Windows.
+    childEnv.AGY_CLI_DISABLE_AUTO_UPDATE = 'true';
     return new Promise(resolve => {
       execFileImpl(agyExe, ['usage', '--json'], {
         encoding: 'utf8',
@@ -873,15 +881,14 @@ export function createQuotaPilotBackend({
     persistAndNotifyUi();
     startupTimer = setTimeout(() => {
       if (disposed) return;
-      if (getActiveMode() !== 'ultra' || !ultraGroups) void pollCliQuota();
+      if (shouldAutoPollCliQuota({ activeMode: getActiveMode(), hasUltraGroups: Boolean(ultraGroups) })) void pollCliQuota();
       void refreshBigQuery();
     }, 3500);
     startupTimer.unref?.();
 
     cliPollTimer = setInterval(() => {
       if (disposed) return;
-      // In Vertex/BYOK mode (or if host summary has not delivered Ultra data), keep Ultra quota fresh via agy CLI.
-      if (getActiveMode() !== 'ultra' || !ultraGroups || (now() - ultraObservedAt > CLI_QUOTA_POLL_MS * 2)) {
+      if (shouldAutoPollCliQuota({ activeMode: getActiveMode(), hasUltraGroups: Boolean(ultraGroups) })) {
         void pollCliQuota();
       }
     }, CLI_QUOTA_POLL_MS);

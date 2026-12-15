@@ -69,6 +69,7 @@ export function buildStrippedUltra3pEnv(env = process.env) {
   delete childEnv.AGY_ADC_AUTH;
   delete childEnv.GOOGLE_APPLICATION_CREDENTIALS;
   childEnv.AGY_ALTER_ULTRA_3P_TRANSLATOR = '1';
+  childEnv.AGY_CLI_DISABLE_AUTO_UPDATE = 'true';
   childEnv.TERM = 'dumb';
   return childEnv;
 }

@@ -17,6 +17,7 @@ import {
   detectActiveMode,
   normalizeSubscriptionPlan,
   parseAgyUsageJson,
+  shouldAutoPollCliQuota,
 } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_backend.mjs';
 import {
   ANTIGRAVITY_BYOK_TARGET,
@@ -614,6 +615,55 @@ test('normalizeSubscriptionPlan adapts dynamically to Free, Plus, Pro, Ultra, an
     // Switching to Pay-as-you-go does NOT erase last known subscription plan
     backend.observeHostQuota([], true, Date.now(), { id: 'agy-business-paygo-tier', name: 'Pay As You Go' });
     assert.equal(backend.getState().plan.shortName, 'Pro');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('pollCliQuota disables agy CLI auto-updater and skips idle background polling in Ultra mode when cached', async () => {
+  assert.equal(shouldAutoPollCliQuota({ activeMode: 'ultra', hasUltraGroups: true }), false);
+  assert.equal(shouldAutoPollCliQuota({ activeMode: 'ultra', hasUltraGroups: false }), true);
+  assert.equal(shouldAutoPollCliQuota({ activeMode: 'vertex', hasUltraGroups: true }), true);
+  assert.equal(shouldAutoPollCliQuota({ activeMode: 'byok', hasUltraGroups: true }), true);
+
+  const dir = mkdtempSync(join(tmpdir(), 'qp-cli-env-'));
+  const execCalls = [];
+  const vault = createByokVault({
+    vaultPath: join(dir, 'vault.json'),
+    protectFn: s => `mock:${s}`,
+    unprotectFn: c => c.slice(5),
+    credBridge: {
+      readStatus: () => ({ present: false, mask: '', fingerprint: '', target: ANTIGRAVITY_BYOK_TARGET }),
+      readSecret: () => null,
+      writeSecret: () => ({ ok: true }),
+      deleteSecret: () => ({ ok: true, existed: false }),
+    },
+  });
+  try {
+    const backend = createQuotaPilotBackend({
+      configPath: join(dir, 'cfg.json'),
+      statePath: join(dir, 'state.json'),
+      byokVault: vault,
+      bootSystemByok: { present: false, mask: '', fingerprint: '' },
+      env: { AGY_ADC_AUTH: 'true', PATH: process.env.PATH || '' },
+      execFileImpl: (file, args, opts, cb) => {
+        execCalls.push({ file, args, opts });
+        cb(null, JSON.stringify({
+          status: 'SUCCESS',
+          command: {
+            name: 'usage',
+            data: { groups: [{ name: 'Gemini Models', buckets: [{ id: 'gemini-5h', window: '5h', remaining_fraction: 0.9 }] }] },
+          },
+        }));
+      },
+    });
+    const ok = await backend.pollCliQuota();
+    assert.equal(ok, true);
+    assert.equal(execCalls.length, 1);
+    assert.deepEqual(execCalls[0].args, ['usage', '--json']);
+    assert.equal(execCalls[0].opts.windowsHide, true);
+    assert.equal('AGY_ADC_AUTH' in execCalls[0].opts.env, false);
+    assert.equal(execCalls[0].opts.env.AGY_CLI_DISABLE_AUTO_UPDATE, 'true');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

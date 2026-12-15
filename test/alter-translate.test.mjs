@@ -326,6 +326,7 @@ test('Slice 2 persistent agy-3p worker reuses 1 process across turns, strips ADC
   assert.equal('AGY_ADC_AUTH' in stripped, false);
   assert.equal('GOOGLE_APPLICATION_CREDENTIALS' in stripped, false);
   assert.equal(stripped.AGY_ALTER_ULTRA_3P_TRANSLATOR, '1');
+  assert.equal(stripped.AGY_CLI_DISABLE_AUTO_UPDATE, 'true');
 
   // Verify Vertex hook guardrail: desktop Vertex STILL blocks Claude; stripped translator allowed; marker+ADC still blocked
   const vertexState = { activeMode: 'vertex' };
@@ -353,6 +354,7 @@ test('Slice 2 persistent agy-3p worker reuses 1 process across turns, strips ADC
   assert.equal(spawns.length, 1); // persistent process reused!
   assert.equal(spawns[0].env.AGY_ADC_AUTH, undefined);
   assert.equal(spawns[0].env.GOOGLE_APPLICATION_CREDENTIALS, undefined);
+  assert.equal(spawns[0].env.AGY_CLI_DISABLE_AUTO_UPDATE, 'true');
   assert.equal(r1.text, '第一段译文 ⟪C0⟫。');
   assert.equal(r2.text, '第二段缓存命中译文。');
   assert.equal(r2.usage.cache_read_tokens, 28600);
