@@ -20,6 +20,12 @@ import {
   shouldAutoPollCliQuota,
 } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_backend.mjs';
 import {
+  buildCodexProbeArgs,
+  computeDispatchBalanceAdvice,
+  parseCodexRateLimitsRpc,
+  readOverseerRateLimitsCache,
+} from '../agy-capsule/sidecars/agy_capsule/quota_pilot_codex.mjs';
+import {
   ANTIGRAVITY_BYOK_TARGET,
   createByokVault,
   fingerprintApiKey,
@@ -664,6 +670,202 @@ test('pollCliQuota disables agy CLI auto-updater and skips idle background polli
     assert.equal(execCalls[0].opts.windowsHide, true);
     assert.equal('AGY_ADC_AUTH' in execCalls[0].opts.env, false);
     assert.equal(execCalls[0].opts.env.AGY_CLI_DISABLE_AUTO_UPDATE, 'true');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('parseCodexRateLimitsRpc handles single-weekly (prolite), dual-window (5h+weekly), resetPassed, and strips PII', () => {
+  const nowMs = Date.UTC(2026, 11, 16, 15, 0, 0);
+  const futureSec = Math.floor(nowMs / 1000) + 7 * 86400;
+  const pastSec = Math.floor(nowMs / 1000) - 60;
+
+  // Single weekly window (prolite)
+  const prolite = parseCodexRateLimitsRpc({
+    accountId: 'secret-account-id',
+    rateLimits: {
+      limitId: 'codex',
+      planType: 'prolite',
+      primary: { usedPercent: 0, windowDurationMins: 10080, resetsAt: futureSec },
+      secondary: null,
+      credits: { hasCredits: true, unlimited: false, balance: '50999.902788' },
+    },
+    rateLimitResetCredits: {
+      availableCount: 1,
+      credits: [{ id: 'secret-credit-id', status: 'available', expiresAt: futureSec + 3600 }],
+    },
+  }, nowMs);
+  assert.equal(prolite.available, true);
+  assert.equal(prolite.fiveHour, null);
+  assert.equal(prolite.weekly?.remainingPct, 100);
+  assert.equal(prolite.weeklyPct, 100);
+  assert.equal(prolite.planType, 'prolite');
+  assert.equal(prolite.credits?.balance, 50999.9);
+  assert.equal(prolite.resetCreditsAvailable, 1);
+  assert.equal(prolite.pillText, 'CDX 周100%');
+  assert.equal(JSON.stringify(prolite).includes('secret'), false);
+
+  // Dual window (5h + weekly)
+  const dual = parseCodexRateLimitsRpc({
+    rateLimits: {
+      limitId: 'codex',
+      planType: 'plus',
+      primary: { usedPercent: 25, windowDurationMins: 300, resetsAt: futureSec },
+      secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: futureSec + 86400 },
+    },
+  }, nowMs);
+  assert.equal(dual.fiveHourPct, 75);
+  assert.equal(dual.weeklyPct, 60);
+  assert.equal(dual.minPct, 60);
+  assert.equal(dual.pillText, 'CDX 5h75%·周60%');
+
+  // Expired reset window
+  const expired = parseCodexRateLimitsRpc({
+    rateLimits: {
+      limitId: 'codex',
+      primary: { usedPercent: 100, windowDurationMins: 10080, resetsAt: pastSec },
+    },
+  }, nowMs);
+  assert.equal(expired.resetPassed, true);
+  assert.equal(expired.status, 'stale');
+  assert.equal(expired.pillText, 'CDX 周待刷新');
+
+  // Headless args selectively disable configured MCP servers
+  const args = buildCodexProbeArgs('[mcp_servers.node_repl]\ncommand = "x"\n');
+  assert.deepEqual(args, ['app-server', '--stdio', '-c', 'notify=[]', '-c', 'mcp_servers.node_repl.enabled=false']);
+});
+
+test('readOverseerRateLimitsCache reuses fresh cache and rejects stale or expired records', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'qp-cdx-cache-'));
+  const cachePath = join(dir, 'rate-limits.json');
+  const nowMs = Date.UTC(2026, 11, 16, 15, 0, 0);
+  try {
+    writeFileSync(cachePath, JSON.stringify({
+      schemaVersion: 1,
+      samples: {
+        status: 'available',
+        primary: { remainingPercent: 100, windowDurationMins: 10080, resetsAt: Math.floor(nowMs / 1000) + 86400, observedAtMs: nowMs - 60_000, order: 1 },
+        secondary: null,
+        credits: { hasCredits: true, unlimited: false, balance: 1200, order: 1 },
+        meta: { planType: 'prolite', resetCreditsAvailable: 1, resetCreditExpiresAt: Math.floor(nowMs / 1000) + 172800, order: 1 },
+      },
+      refresh: { lastSuccessAtMs: nowMs - 60_000 },
+    }));
+    const fresh = readOverseerRateLimitsCache({ cachePath, nowMs, maxAgeMs: 240_000 });
+    assert.equal(fresh?.available, true);
+    assert.equal(fresh?.source, 'overseer-cache');
+    assert.equal(fresh?.weeklyPct, 100);
+    assert.equal(fresh?.planType, 'prolite');
+    assert.equal(fresh?.resetCreditsAvailable, 1);
+
+    const stale = readOverseerRateLimitsCache({ cachePath, nowMs: nowMs + 600_000, maxAgeMs: 240_000 });
+    assert.equal(stale, null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('computeDispatchBalanceAdvice and backend Codex polling integrate into deck state and UI bundles', async () => {
+  const nowMs = Date.UTC(2026, 11, 16, 15, 0, 0);
+  const soonSec = Math.floor(nowMs / 1000) + 5 * 3600;
+  const laterSec = Math.floor(nowMs / 1000) + 5 * 86400;
+
+  const advCodex = computeDispatchBalanceAdvice(
+    { geminiWkPct: 67, gemini5hPct: 81, minGeminiPct: 67 },
+    { available: true, resetPassed: false, minPct: 100, weeklyPct: 100, weekly: { resetsAtSec: laterSec } },
+    nowMs,
+  );
+  assert.equal(advCodex?.level, 'codex');
+
+  const advExpiring = computeDispatchBalanceAdvice(
+    { geminiWkPct: 95, gemini5hPct: 95, minGeminiPct: 95 },
+    { available: true, resetPassed: false, minPct: 60, weeklyPct: 60, weekly: { resetsAtSec: soonSec } },
+    nowMs,
+  );
+  assert.equal(advExpiring?.level, 'codex');
+  assert.match(advExpiring?.text || '', /重置/);
+
+  const advTight = computeDispatchBalanceAdvice(
+    { geminiWkPct: 20, gemini5hPct: 15, minGeminiPct: 15 },
+    { available: true, resetPassed: false, minPct: 18, weeklyPct: 18, weekly: { resetsAtSec: laterSec } },
+    nowMs,
+  );
+  assert.equal(advTight?.level, 'warn');
+
+  const dir = mkdtempSync(join(tmpdir(), 'qp-cdx-backend-'));
+  const cachePath = join(dir, 'rate-limits.json');
+  const notifications = [];
+  let probeCalls = 0;
+  let clock = nowMs;
+  const vault = createByokVault({
+    vaultPath: join(dir, 'vault.json'),
+    protectFn: s => `mock:${s}`,
+    unprotectFn: c => c.slice(5),
+    credBridge: {
+      readStatus: () => ({ present: false, mask: '', fingerprint: '', target: ANTIGRAVITY_BYOK_TARGET }),
+      readSecret: () => null,
+      writeSecret: () => ({ ok: true }),
+      deleteSecret: () => ({ ok: true, existed: false }),
+    },
+  });
+  try {
+    writeFileSync(cachePath, JSON.stringify({
+      schemaVersion: 1,
+      samples: {
+        status: 'available',
+        primary: { remainingPercent: 45, windowDurationMins: 10080, resetsAt: laterSec, observedAtMs: clock - 30_000, order: 1 },
+        secondary: null,
+        credits: null,
+      },
+    }));
+
+    const backend = createQuotaPilotBackend({
+      configPath: join(dir, 'cfg.json'),
+      statePath: join(dir, 'state.json'),
+      byokVault: vault,
+      bootSystemByok: { present: false, mask: '', fingerprint: '' },
+      codexCachePath: cachePath,
+      codexProbeImpl: async () => {
+        probeCalls += 1;
+        return parseCodexRateLimitsRpc({
+          rateLimits: {
+            limitId: 'codex',
+            planType: 'prolite',
+            primary: { usedPercent: 0, windowDurationMins: 10080, resetsAt: laterSec },
+          },
+        }, clock);
+      },
+      notifyImpl: (title, body) => notifications.push({ title, body }),
+      now: () => clock,
+      env: {},
+    });
+
+    backend.observeHostQuota([{ displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.67 }, { window: '5h', remainingFraction: 0.81 }] }], false, clock);
+    // First non-forced poll reuses fresh overseer cache without spawning probe
+    const ok1 = await backend.pollCodexQuota({ forceProbe: false });
+    assert.equal(ok1, true);
+    assert.equal(probeCalls, 0);
+    assert.equal(backend.readDeckState().state.codex.weeklyPct, 45);
+
+    // Forced probe fetches fresh 100%, updates deck state + balanceAdvice, and emits reset notification
+    clock += 1000;
+    const ok2 = await backend.pollCodexQuota({ forceProbe: true });
+    assert.equal(ok2, true);
+    assert.equal(probeCalls, 1);
+    const deck = backend.readDeckState().state;
+    assert.equal(deck.codex.weeklyPct, 100);
+    assert.equal(deck.codex.pillText, 'CDX 周100%');
+    assert.equal(deck.balanceAdvice?.level, 'codex');
+    assert.equal(notifications.some(n => n.title.includes('Codex 周额度已重置回满')), true);
+
+    // Verify bundled UI and sidebar HTML contain Codex hooks and parse cleanly
+    const { code } = buildRuntimeBundle(123456);
+    assert.doesNotThrow(() => new Function(code));
+    assert.ok(code.includes('pillCdx'));
+    assert.ok(code.includes('codexSec'));
+    assert.ok(code.includes('balanceAdvice'));
+    assert.ok(UI_HTML.includes('qp-box-codex'));
+    assert.ok(UI_HTML.includes('qp-balance-bar'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -13,12 +13,19 @@ export const QUOTA_PILOT_SIDEBAR_CSS = `
     .qp-box[data-route="monthly"]::before { background: linear-gradient(180deg, #0d9488, #d97706); }
     .qp-box[data-route="vertex"]::before { background: #0d9488; }
     .qp-box[data-route="byok"]::before { background: #d97706; }
+    .qp-box[data-route="codex"]::before { background: #8b5cf6; }
     .qp-box-k { display: flex; align-items: center; justify-content: space-between; gap: 5px; font-size: 11px; color: var(--muted-foreground, #8e8e93); margin-bottom: 3px; }
     .qp-tag { font-size: 9.5px; font-weight: 600; padding: 1px 5px; border-radius: 999px; white-space: nowrap; }
     .qp-tag[data-route="ultra"] { background: color-mix(in srgb, #2563eb 15%, transparent); color: #60a5fa; }
     .qp-tag[data-route="monthly"] { background: linear-gradient(90deg, color-mix(in srgb, #0d9488 18%, transparent), color-mix(in srgb, #d97706 18%, transparent)); color: #2dd4bf; }
     .qp-tag[data-route="vertex"] { background: color-mix(in srgb, #0d9488 16%, transparent); color: #2dd4bf; }
     .qp-tag[data-route="byok"] { background: color-mix(in srgb, #d97706 16%, transparent); color: #f59e0b; }
+    .qp-tag[data-route="codex"] { background: color-mix(in srgb, #8b5cf6 16%, transparent); color: #a78bfa; }
+    .qp-balance { margin: 0 0 8px; padding: 6px 9px; border-radius: 6px; font-size: 11.5px; line-height: 1.4; background: color-mix(in srgb, #8b5cf6 12%, transparent); border: 1px solid color-mix(in srgb, #8b5cf6 28%, transparent); color: #c4b5fd; }
+    .qp-balance[data-level="codex"] { background: color-mix(in srgb, #22c55e 12%, transparent); border-color: color-mix(in srgb, #22c55e 32%, transparent); color: #4ade80; }
+    .qp-balance[data-level="agy"] { background: color-mix(in srgb, #3b82f6 12%, transparent); border-color: color-mix(in srgb, #3b82f6 32%, transparent); color: #93c5fd; }
+    .qp-balance[data-level="warn"] { background: color-mix(in srgb, #eab308 13%, transparent); border-color: color-mix(in srgb, #eab308 32%, transparent); color: #fde047; }
+    .qp-balance[hidden] { display: none; }
     .qp-box-v { font-size: 14px; font-weight: 600; }
     .qp-box-s { font-size: 11px; color: var(--muted-foreground, #8e8e93); margin-top: 3px; }
     .qp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -59,6 +66,11 @@ export const QUOTA_PILOT_SIDEBAR_STATS_HTML = `
             <div class="qp-box-v" id="qp-v-ultra">--</div>
             <div class="qp-box-s" id="qp-s-ultra">等待快照</div>
           </div>
+          <div class="qp-box" data-route="codex" id="qp-box-codex">
+            <div class="qp-box-k"><span>Codex 额度 (CDX 实时)</span><span class="qp-tag" data-route="codex" id="qp-t-codex">CDX</span></div>
+            <div class="qp-box-v" id="qp-v-codex">--</div>
+            <div class="qp-box-s" id="qp-s-codex">等待探测</div>
+          </div>
           <div class="qp-box" data-route="monthly">
             <div class="qp-box-k"><span>每月优先池 ($40/月)</span><span class="qp-tag" data-route="monthly">Vertex / API</span></div>
             <div class="qp-box-v" id="qp-v-monthly">--</div>
@@ -75,6 +87,7 @@ export const QUOTA_PILOT_SIDEBAR_STATS_HTML = `
             <div class="qp-box-s" id="qp-s-prepay">可在「Gemini API 密钥」面板校准</div>
           </div>
         </div>
+        <div class="qp-balance" id="qp-balance-bar" hidden></div>
         <div class="qp-actions">
           <button type="button" class="qp-btn" id="qp-btn-ultra" data-target="ultra">切订阅方案</button>
           <button type="button" class="qp-btn" id="qp-btn-vertex" data-target="vertex">切 Vertex 赠金</button>
@@ -141,6 +154,54 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
         const u = st.ultra || {};
         if ($('qp-v-ultra')) $('qp-v-ultra').textContent = u.available ? ('5h ' + (u.gemini5hPct ?? '--') + '% · 周 ' + (u.geminiWkPct ?? '--') + '%') : '暂未读取';
         if ($('qp-s-ultra')) $('qp-s-ultra').textContent = u.available ? ('来源: ' + (u.source === 'cli' ? 'agy CLI' : '宿主实时')) : '点右上角刷新';
+
+        const cdx = st.codex || {};
+        const fmtResetShort = (iso) => {
+          if (!iso) return '';
+          const diff = new Date(iso).getTime() - Date.now();
+          if (!Number.isFinite(diff) || diff <= 0) return '即将重置';
+          const mins = Math.ceil(diff / 60000);
+          if (mins < 60) return mins + 'm后重置';
+          const hrs = Math.floor(mins / 60);
+          if (hrs < 24) return hrs + 'h' + (mins % 60 ? (mins % 60) + 'm' : '') + '后重置';
+          return Math.floor(hrs / 24) + 'd' + (hrs % 24) + 'h后重置';
+        };
+        if ($('qp-t-codex')) $('qp-t-codex').textContent = cdx.planType ? ('CDX · ' + cdx.planType) : 'CDX';
+        if ($('qp-v-codex')) {
+          if (cdx.available) {
+            const parts = [];
+            if (cdx.fiveHour) parts.push((cdx.fiveHour.label || '5h') + ' ' + (cdx.fiveHour.resetPassed ? '待刷新' : (cdx.fiveHour.remainingPct + '%')));
+            if (cdx.weekly) parts.push((cdx.weekly.label || '周') + ' ' + (cdx.weekly.resetPassed ? '待刷新' : (cdx.weekly.remainingPct + '%')));
+            if (!parts.length && cdx.credits?.unlimited) parts.push('无限额度');
+            $('qp-v-codex').textContent = parts.join(' · ') || '--';
+          } else {
+            $('qp-v-codex').textContent = cdx.status === 'unsupported' ? '未启用' : '暂未读取';
+          }
+        }
+        if ($('qp-s-codex')) {
+          if (cdx.available) {
+            const meta = [];
+            if (cdx.fiveHourReset) meta.push((cdx.fiveHour?.label || '5h') + ' ' + fmtResetShort(cdx.fiveHourReset));
+            if (cdx.weeklyReset) meta.push((cdx.weekly?.label || '周') + ' ' + fmtResetShort(cdx.weeklyReset));
+            if (typeof cdx.credits?.balance === 'number') {
+              meta.push('Credits ' + (cdx.credits.balance >= 1000 ? (cdx.credits.balance / 1000).toFixed(1) + 'k' : cdx.credits.balance));
+            }
+            if (cdx.resetCreditsAvailable > 0) meta.push('重置券×' + cdx.resetCreditsAvailable);
+            meta.push(cdx.source === 'overseer-cache' ? '监工缓存' : '实时探测');
+            $('qp-s-codex').textContent = meta.join(' · ');
+          } else {
+            $('qp-s-codex').textContent = '点右上角刷新探测本机 Codex';
+          }
+        }
+        const balBar = $('qp-balance-bar');
+        if (balBar) {
+          const adv = st.balanceAdvice;
+          balBar.hidden = !adv?.text;
+          if (adv?.text) {
+            balBar.dataset.level = adv.level || 'balanced';
+            balBar.textContent = '⚖ 双边调度建议：' + adv.text;
+          }
+        }
 
         const c = st.credits || {};
         if ($('qp-v-monthly')) $('qp-v-monthly').textContent = fmtUsd(c.monthlyRemainingUsd) + ' / ' + fmtUsd(c.monthlyPoolLimitUsd);
@@ -222,7 +283,7 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
           } else if (st.diagnostics) {
             const dg = st.diagnostics;
             msgEl.dataset.err = 'false';
-            msgEl.textContent = '体检结果：App=' + (dg.appExeFound ? 'OK' : '缺') + ' · Node=' + (dg.nodeExeFound ? 'OK' : '缺') + ' · agy CLI=' + (dg.agyUsageOk ? 'OK' : '异常') + ' · SA=' + (dg.saValid ? 'OK' : '无效') + ' · BigQuery=' + dg.bqStatus + ' · BYOK库=' + (dg.byokVaultCount ?? 0) + '把 · enableAdc=' + dg.configEnableAdc;
+            msgEl.textContent = '体检结果：App=' + (dg.appExeFound ? 'OK' : '缺') + ' · Node=' + (dg.nodeExeFound ? 'OK' : '缺') + ' · agy CLI=' + (dg.agyUsageOk ? 'OK' : '异常') + ' · Codex=' + (dg.codexQuotaOk ? 'OK' : '不可用') + ' · SA=' + (dg.saValid ? 'OK' : '无效') + ' · BigQuery=' + dg.bqStatus + ' · BYOK库=' + (dg.byokVaultCount ?? 0) + '把 · enableAdc=' + dg.configEnableAdc;
           } else {
             msgEl.dataset.err = 'false';
             msgEl.textContent = '';
@@ -285,7 +346,7 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
       }
 
       $('qp-btn-refresh')?.addEventListener('click', async () => {
-        if ($('qp-stats-msg')) $('qp-stats-msg').textContent = '正在刷新 Ultra 额度与 BigQuery 账单…';
+        if ($('qp-stats-msg')) $('qp-stats-msg').textContent = '正在刷新订阅额度、Codex 额度与 BigQuery 账单…';
         try { await postApi('/api/quota-pilot/action', { type: 'refresh' }, AbortSignal.timeout(20000)); } catch {}
         await pollPilot();
       });

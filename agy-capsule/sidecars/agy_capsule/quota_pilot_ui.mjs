@@ -33,8 +33,13 @@ export const QUOTA_PILOT_CSS = `
   }
   .dk-pilot-dot { width: 6px; height: 6px; border-radius: 999px; background: #22c55e; flex: none; }
   .dk-pilot-dot[hidden] { display: none; }
+  .dk-pilot-cdx { font-size: 10.5px; font-weight: 600; padding-left: 5px; margin-left: 1px; border-left: 1px solid color-mix(in srgb, currentColor 24%, transparent); color: #8b5cf6; white-space: nowrap; }
+  .dk-pilot-cdx[data-cdx-tone="abundant"] { color: #16a34a; }
+  .dk-pilot-cdx[data-cdx-tone="warn"] { color: #d97706; }
+  .dk-pilot-cdx[data-cdx-tone="danger"] { color: #ef4444; }
+  .dk-pilot-cdx[hidden] { display: none; }
   #deck-metrics-strip.dk-hide-pilot-detail .dk-pilot-detail { display: none; }
-  .dk-pilot-pop { width: 296px; max-width: min(320px, var(--dk-pop-max-width, 320px)); font-variant-numeric: tabular-nums; }
+  .dk-pilot-pop { width: 304px; max-width: min(328px, var(--dk-pop-max-width, 328px)); max-height: min(76vh, 580px); overflow-y: auto; font-variant-numeric: tabular-nums; }
   .dk-pilot-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
   .dk-pilot-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, #2563eb 15%, transparent); color: #2563eb; }
   .dk-pilot-badge[data-mode="vertex"] { background: color-mix(in srgb, #0d9488 16%, transparent); color: #0d9488; }
@@ -47,10 +52,12 @@ export const QUOTA_PILOT_CSS = `
   .dk-pilot-pool[data-route="monthly"]::before { background: linear-gradient(180deg, #0d9488, #d97706); }
   .dk-pilot-pool[data-route="vertex"]::before { background: #0d9488; }
   .dk-pilot-pool[data-route="byok"]::before { background: #d97706; }
+  .dk-pilot-pool[data-route="codex"]::before { background: #8b5cf6; }
   .dk-pilot-pool[data-usable="true"][data-route="ultra"] { border-color: color-mix(in srgb, #2563eb 38%, transparent); background: color-mix(in srgb, #2563eb 6%, transparent); }
   .dk-pilot-pool[data-usable="true"][data-route="monthly"] { border-color: color-mix(in srgb, #0d9488 38%, transparent); background: color-mix(in srgb, #0d9488 5.5%, transparent); }
   .dk-pilot-pool[data-usable="true"][data-route="vertex"] { border-color: color-mix(in srgb, #0d9488 40%, transparent); background: color-mix(in srgb, #0d9488 6%, transparent); }
   .dk-pilot-pool[data-usable="true"][data-route="byok"] { border-color: color-mix(in srgb, #d97706 42%, transparent); background: color-mix(in srgb, #f59e0b 6.5%, transparent); }
+  .dk-pilot-pool[data-usable="true"][data-route="codex"] { border-color: color-mix(in srgb, #8b5cf6 38%, transparent); background: color-mix(in srgb, #8b5cf6 6%, transparent); }
   .dk-pilot-pool[data-usable="false"] { opacity: .82; }
   .dk-pilot-name { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
   .dk-pilot-tag { font-size: 9.5px; font-weight: 600; padding: 1px 5px; border-radius: 999px; white-space: nowrap; line-height: 1.35; }
@@ -58,15 +65,28 @@ export const QUOTA_PILOT_CSS = `
   .dk-pilot-tag[data-route="monthly"] { background: linear-gradient(90deg, color-mix(in srgb, #0d9488 18%, transparent), color-mix(in srgb, #d97706 18%, transparent)); color: #0f766e; border: 1px solid color-mix(in srgb, #0d9488 26%, transparent); }
   .dk-pilot-tag[data-route="vertex"] { background: color-mix(in srgb, #0d9488 15%, transparent); color: #0d9488; }
   .dk-pilot-tag[data-route="byok"] { background: color-mix(in srgb, #d97706 16%, transparent); color: #d97706; }
+  .dk-pilot-tag[data-route="codex"] { background: color-mix(in srgb, #8b5cf6 16%, transparent); color: #a78bfa; }
   .dk-pilot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; line-height: 1.45; }
   .dk-pilot-muted { opacity: .68; font-size: 10.5px; }
   .dk-pilot-bar { height: 5px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, currentColor 12%, transparent); margin: 4px 0; }
   .dk-pilot-bar > i { display: block; height: 100%; border-radius: 999px; background: #0d9488; transition: width .2s ease; }
   .dk-pilot-bar[data-pool="sub"] > i { background: #2563eb; }
+  .dk-pilot-bar[data-pool="codex"] > i { background: #8b5cf6; }
   .dk-pilot-bar[data-pool="monthly"] > i { background: linear-gradient(90deg, #0d9488, #f59e0b); }
   .dk-pilot-bar[data-pool="trial"] > i { background: #0d9488; }
   .dk-pilot-bar[data-pool="prepay"] > i { background: #f59e0b; }
   .dk-pilot-bar[data-alert="true"] > i { background: #ef4444; }
+  .dk-pilot-subbars { display: flex; flex-direction: column; gap: 3px; margin: 4px 0; }
+  .dk-pilot-subbar-row { display: flex; align-items: center; gap: 6px; font-size: 10px; }
+  .dk-pilot-subbar-row[hidden] { display: none; }
+  .dk-pilot-subbar-row > span:first-child { width: 22px; opacity: .74; flex: none; }
+  .dk-pilot-subbar-row > .dk-pilot-bar { flex: 1; margin: 0; height: 4px; }
+  .dk-pilot-subbar-row > span:last-child { min-width: 30px; text-align: right; font-weight: 600; flex: none; }
+  .dk-pilot-advice { margin-top: 4px; padding: 3px 6px; border-radius: 5px; font-size: 10.5px; line-height: 1.35; background: color-mix(in srgb, #8b5cf6 12%, transparent); color: #c4b5fd; }
+  .dk-pilot-advice[data-level="codex"] { background: color-mix(in srgb, #22c55e 14%, transparent); color: #4ade80; }
+  .dk-pilot-advice[data-level="agy"] { background: color-mix(in srgb, #3b82f6 14%, transparent); color: #93c5fd; }
+  .dk-pilot-advice[data-level="warn"] { background: color-mix(in srgb, #eab308 14%, transparent); color: #fde047; }
+  .dk-pilot-advice[hidden] { display: none; }
   .dk-pilot-alert { margin-top: 6px; padding: 5px 7px; border-radius: 6px; font-size: 11px; line-height: 1.35; background: color-mix(in srgb, #ef4444 14%, transparent); color: #fca5a5; border: 1px solid color-mix(in srgb, #ef4444 35%, transparent); }
   .dk-pilot-alert[data-level="warn"] { background: color-mix(in srgb, #eab308 14%, transparent); color: #fde047; border-color: color-mix(in srgb, #eab308 35%, transparent); }
   .dk-pilot-alert[hidden] { display: none; }
@@ -97,6 +117,7 @@ export const QUOTA_PILOT_HTML = `
           <svg class="dk-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
           <span class="dk-val" data-pilot="pillLabel">订阅</span>
           <span class="dk-pilot-detail" data-pilot="pillDetail"></span>
+          <span class="dk-pilot-cdx" data-pilot="pillCdx" hidden></span>
           <span class="dk-pilot-dot" data-pilot="ultraReadyDot" title="订阅额度已回满" hidden></span>
         </button>
         <div class="dk-pop dk-pilot-pop" data-el="pilotPop">
@@ -109,6 +130,15 @@ export const QUOTA_PILOT_HTML = `
               <div class="dk-pilot-row"><span class="dk-pilot-name"><span data-pilot="subTitle">订阅额度</span><span class="dk-pilot-tag" data-route="ultra" data-pilot="subTag">仅订阅</span></span><b data-pilot="ultraText">--</b></div>
               <div class="dk-pilot-bar" data-pool="sub" data-pilot="subBar"><i style="width:0%"></i></div>
               <div class="dk-pilot-muted" data-pilot="ultraMeta">等待额度快照…</div>
+            </div>
+            <div class="dk-pilot-pool" data-pilot="codexSec" data-route="codex" data-usable="true" hidden>
+              <div class="dk-pilot-row"><span class="dk-pilot-name"><span>Codex 额度</span><span class="dk-pilot-tag" data-route="codex" data-pilot="codexTag">CDX</span></span><b data-pilot="codexText">--</b></div>
+              <div class="dk-pilot-subbars">
+                <div class="dk-pilot-subbar-row" data-pilot="codex5hRow" hidden><span data-pilot="codex5hLbl">5h</span><div class="dk-pilot-bar" data-pool="codex" data-pilot="codex5hBar"><i style="width:0%"></i></div><span data-pilot="codex5hVal">--</span></div>
+                <div class="dk-pilot-subbar-row" data-pilot="codexWkRow" hidden><span data-pilot="codexWkLbl">周</span><div class="dk-pilot-bar" data-pool="codex" data-pilot="codexWkBar"><i style="width:0%"></i></div><span data-pilot="codexWkVal">--</span></div>
+              </div>
+              <div class="dk-pilot-muted" data-pilot="codexMeta">等待 Codex 额度快照…</div>
+              <div class="dk-pilot-advice" data-pilot="balanceAdvice" hidden></div>
             </div>
             <div class="dk-pilot-pool" data-pilot="monthlySec" data-route="monthly" data-usable="false">
               <div class="dk-pilot-row"><span class="dk-pilot-name"><span>本月优先池 ($40)</span><span class="dk-pilot-tag" data-route="monthly">Vertex / API</span></span><b data-pilot="monthlyText">--</b></div>
@@ -246,6 +276,8 @@ export function renderQuotaPilotUi(root, state, isChild) {
   const credits = state.credits || {};
   const prepay = state.prepay || {};
   const ultra = state.ultra || {};
+  const codex = state.codex || {};
+  const advice = state.balanceAdvice || null;
   const byok = state.byok || {};
   const sw = state.switchState || {};
   const cfg = state.configSummary || {};
@@ -280,6 +312,31 @@ export function renderQuotaPilotUi(root, state, isChild) {
       : '';
   setTxt(get('pillLabel'), pillLabel);
   setTxt(get('pillDetail'), pillDetail);
+  const pillCdx = get('pillCdx');
+  if (pillCdx) {
+    if (codex.available && codex.pillText) {
+      pillCdx.hidden = false;
+      setTxt(pillCdx, codex.pillText);
+      const cdxMin = typeof codex.minPct === 'number' ? codex.minPct : null;
+      const cdxTone = codex.resetPassed
+        ? 'warn'
+        : cdxMin !== null && cdxMin <= 10
+          ? 'danger'
+          : cdxMin !== null && cdxMin <= 25
+            ? 'warn'
+            : (advice?.level === 'codex' || (cdxMin !== null && cdxMin >= 85))
+              ? 'abundant'
+              : 'normal';
+      pillCdx.dataset.cdxTone = cdxTone;
+      const tipParts = [codex.pillText];
+      if (codex.fiveHourReset) tipParts.push(`5h ${fmtReset(codex.fiveHourReset)}`);
+      if (codex.weeklyReset) tipParts.push(`周 ${fmtReset(codex.weeklyReset)}`);
+      if (advice?.text) tipParts.push(advice.text);
+      pillCdx.title = tipParts.join(' · ');
+    } else {
+      pillCdx.hidden = true;
+    }
+  }
   const dot = get('ultraReadyDot');
   if (dot) {
     dot.title = `${planShort} 额度已回满`;
@@ -320,6 +377,62 @@ export function renderQuotaPilotUi(root, state, isChild) {
     const subBar = get('subBar');
     if (subBar?.firstElementChild) subBar.firstElementChild.style.width = '0%';
     setTxt(get('ultraMeta'), '点击右上角“刷新”通过 agy CLI 获取');
+  }
+
+  const codexSec = get('codexSec');
+  if (codexSec) {
+    codexSec.hidden = !codex.available;
+    if (codex.available) {
+      codexSec.dataset.usable = String(!codex.resetPassed && (codex.minPct === null || codex.minPct > 0));
+      setTxt(get('codexTag'), codex.planType ? `CDX · ${codex.planType}` : 'CDX');
+      const parts = [];
+      if (codex.fiveHour) parts.push(`${codex.fiveHour.label || '5h'} ${codex.fiveHour.resetPassed ? '待刷新' : `${codex.fiveHour.remainingPct}%`}`);
+      if (codex.weekly) parts.push(`${codex.weekly.label || '周'} ${codex.weekly.resetPassed ? '待刷新' : `${codex.weekly.remainingPct}%`}`);
+      if (!parts.length && codex.credits?.unlimited) parts.push('无限额度');
+      setTxt(get('codexText'), parts.join(' · ') || '--');
+
+      const r5Row = get('codex5hRow');
+      if (r5Row) {
+        r5Row.hidden = !codex.fiveHour;
+        if (codex.fiveHour) {
+          setTxt(get('codex5hLbl'), codex.fiveHour.label || '5h');
+          setTxt(get('codex5hVal'), codex.fiveHour.resetPassed ? '待刷' : `${codex.fiveHour.remainingPct}%`);
+          const b5 = get('codex5hBar');
+          if (b5?.firstElementChild) b5.firstElementChild.style.width = `${codex.fiveHour.resetPassed ? 0 : codex.fiveHour.remainingPct}%`;
+          if (b5) b5.dataset.alert = String(codex.fiveHour.remainingPct <= 15);
+        }
+      }
+      const rWkRow = get('codexWkRow');
+      if (rWkRow) {
+        rWkRow.hidden = !codex.weekly;
+        if (codex.weekly) {
+          setTxt(get('codexWkLbl'), codex.weekly.label || '周');
+          setTxt(get('codexWkVal'), codex.weekly.resetPassed ? '待刷' : `${codex.weekly.remainingPct}%`);
+          const bWk = get('codexWkBar');
+          if (bWk?.firstElementChild) bWk.firstElementChild.style.width = `${codex.weekly.resetPassed ? 0 : codex.weekly.remainingPct}%`;
+          if (bWk) bWk.dataset.alert = String(codex.weekly.remainingPct <= 15);
+        }
+      }
+      const cdxMeta = [];
+      if (codex.fiveHourReset) cdxMeta.push(`${codex.fiveHour?.label || '5h'} ${fmtReset(codex.fiveHourReset)}`);
+      if (codex.weeklyReset) cdxMeta.push(`${codex.weekly?.label || '周'} ${fmtReset(codex.weeklyReset)}`);
+      if (typeof codex.credits?.balance === 'number') {
+        const bal = codex.credits.balance >= 1000 ? `${(codex.credits.balance / 1000).toFixed(1)}k` : String(codex.credits.balance);
+        cdxMeta.push(`Credits ${bal}`);
+      }
+      if (codex.resetCreditsAvailable > 0) cdxMeta.push(`重置券×${codex.resetCreditsAvailable}`);
+      cdxMeta.push(codex.source === 'overseer-cache' ? '监工缓存' : '实时探测');
+      setTxt(get('codexMeta'), cdxMeta.join(' · '));
+
+      const advEl = get('balanceAdvice');
+      if (advEl) {
+        advEl.hidden = !advice?.text;
+        if (advice?.text) {
+          advEl.dataset.level = advice.level || 'balanced';
+          setTxt(advEl, `⚖ ${advice.text}`);
+        }
+      }
+    }
   }
 
   const mLimit = Number(credits.monthlyPoolLimitUsd) || 40;

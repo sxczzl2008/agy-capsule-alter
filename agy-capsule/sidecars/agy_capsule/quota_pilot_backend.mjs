@@ -26,8 +26,17 @@ import {
   sendWindowsNotification,
 } from './quota_pilot_switcher.mjs';
 import { DEFAULT_BYOK_VAULT_PATH, createByokVault } from './quota_pilot_byok_vault.mjs';
+import {
+  DEFAULT_CODEX_CACHE_MAX_AGE_MS,
+  DEFAULT_OVERSEER_RATE_LIMITS_PATH,
+  computeDispatchBalanceAdvice,
+  probeCodexQuota,
+  readOverseerRateLimitsCache,
+  summarizeCodexQuota,
+} from './quota_pilot_codex.mjs';
 
 const CLI_QUOTA_POLL_MS = 3 * 60 * 1000;
+const CODEX_QUOTA_POLL_MS = 5 * 60 * 1000;
 const BQ_POLL_MS = 2 * 60 * 60 * 1000;
 
 export function parseAgyUsageJson(stdout) {
@@ -163,6 +172,8 @@ export function createQuotaPilotBackend({
   execFileImpl = execFile,
   notifyImpl = sendWindowsNotification,
   relaunchImpl = launchDetachedRelaunch,
+  codexCachePath = DEFAULT_OVERSEER_RATE_LIMITS_PATH,
+  codexProbeImpl = probeCodexQuota,
   now = Date.now,
 } = {}) {
   const configStore = createPilotConfigStore(configPath);
@@ -188,10 +199,13 @@ export function createQuotaPilotBackend({
   let bqObs = null;
   let bqBusy = false;
   let cliBusy = false;
+  let codexBusy = false;
+  let codexObs = summarizeCodexQuota({ status: 'unknown' }, { nowMs: 0, source: 'none' });
   let lastDiagnostics = null;
   let switchState = { status: 'idle', targetMode: '', targetKeyId: '', targetKeyLabel: '', remainingSec: 0, message: '' };
   let switchTimer = null;
   let cliPollTimer = null;
+  let codexPollTimer = null;
   let bqPollTimer = null;
   let startupTimer = null;
   let disposed = false;
@@ -200,6 +214,8 @@ export function createQuotaPilotBackend({
   const notified = {
     ultraTier: null, // 20 | 10 | 5 | 0
     ultraRecoveredAt: 0,
+    codexPrevWkPct: null,
+    codexResetAt: 0,
     cashAlertSent: false,
     monthlyLagSentDay: '',
     prepayTouchedSent: false,
@@ -229,6 +245,10 @@ export function createQuotaPilotBackend({
     ultraGroups = prevState.ultra.groups;
     ultraObservedAt = Number(prevState.ultra.observedAt) || 0;
     ultraSource = prevState.ultra.source || 'cache';
+  }
+  if (prevState?.codex && typeof prevState.codex === 'object' && prevState.codex.available) {
+    codexObs = prevState.codex;
+    if (typeof prevState.codex.weeklyPct === 'number') notified.codexPrevWkPct = prevState.codex.weeklyPct;
   }
 
   function getActiveMode() {
@@ -285,13 +305,51 @@ export function createQuotaPilotBackend({
     }
   }
 
+  function getCodexView() {
+    const ts = now();
+    if (!codexObs?.available) return codexObs;
+    const recalc = (w) => {
+      if (!w) return null;
+      const resetPassed = typeof w.resetsAtSec === 'number' && w.resetsAtSec > 0 ? ts / 1000 >= w.resetsAtSec : Boolean(w.resetPassed);
+      return resetPassed === w.resetPassed ? w : { ...w, resetPassed };
+    };
+    const fiveHour = recalc(codexObs.fiveHour);
+    const weekly = recalc(codexObs.weekly);
+    const windows = [fiveHour, weekly].filter(Boolean);
+    const resetPassed = windows.length > 0 && windows.some(w => w.resetPassed);
+    if (fiveHour === codexObs.fiveHour && weekly === codexObs.weekly && resetPassed === codexObs.resetPassed) {
+      return codexObs;
+    }
+    let pillText = codexObs.pillText;
+    if (fiveHour && weekly) {
+      const fPart = fiveHour.resetPassed ? `${fiveHour.label}待刷` : `${fiveHour.label}${fiveHour.remainingPct}%`;
+      const wPart = weekly.resetPassed ? `${weekly.label}待刷` : `${weekly.label}${weekly.remainingPct}%`;
+      pillText = `CDX ${fPart}·${wPart}`;
+    } else if (weekly) {
+      pillText = weekly.resetPassed ? `CDX ${weekly.label}待刷新` : `CDX ${weekly.label}${weekly.remainingPct}%`;
+    } else if (fiveHour) {
+      pillText = fiveHour.resetPassed ? `CDX ${fiveHour.label}待刷新` : `CDX ${fiveHour.label}${fiveHour.remainingPct}%`;
+    }
+    return {
+      ...codexObs,
+      status: resetPassed ? 'stale' : codexObs.status,
+      fiveHour,
+      weekly,
+      resetPassed,
+      pillText,
+    };
+  }
+
   function buildState() {
     const config = configStore.read();
     pruneRealtimeLedger(config);
     const activeMode = getActiveMode();
+    const ts = now();
     const ultra = summarizeUltra(ultraGroups, ultraObservedAt, ultraSource);
-    const credits = computeCreditSummary(config, bqObs, now());
-    const prepay = computePrepaySummary(config, credits, bqObs, prepayRealtimeLedger, { activeMode, nowTs: now() });
+    const codex = getCodexView();
+    const balanceAdvice = computeDispatchBalanceAdvice(ultra, codex, ts);
+    const credits = computeCreditSummary(config, bqObs, ts);
+    const prepay = computePrepaySummary(config, credits, bqObs, prepayRealtimeLedger, { activeMode, nowTs: ts });
     const configured = Boolean(config.projectId && config.credentialsPath);
     const credentialsExist = Boolean(config.credentialsPath && existsSync(config.credentialsPath));
     const byok = buildByokSummary();
@@ -302,6 +360,8 @@ export function createQuotaPilotBackend({
       configured,
       credentialsExist,
       ultra,
+      codex,
+      balanceAdvice,
       credits,
       prepay,
       prepayRealtimeLedger,
@@ -321,7 +381,7 @@ export function createQuotaPilotBackend({
         prepayEnabled: config.prepayEnabled,
       },
       diagnostics: lastDiagnostics,
-      updatedAt: now(),
+      updatedAt: ts,
     };
   }
 
@@ -405,6 +465,19 @@ export function createQuotaPilotBackend({
     if (state.credits?.monthlyLagWarning && notified.monthlyLagSentDay !== today) {
       notified.monthlyLagSentDay = today;
       notifyImpl('本月 $40 赠金燃尽提醒', `本月仅剩 ${state.credits.monthlyDaysLeft} 天，月度赠金尚余 $${state.credits.monthlyRemainingUsd}，建议切入 Vertex 跑重任务。`);
+    }
+
+    const cdxWk = state.codex?.available && !state.codex?.resetPassed && typeof state.codex?.weeklyPct === 'number'
+      ? state.codex.weeklyPct
+      : null;
+    if (cdxWk !== null) {
+      if (notified.codexPrevWkPct !== null && notified.codexPrevWkPct <= 80 && cdxWk >= 98) {
+        if (now() - notified.codexResetAt > 12 * 60 * 60 * 1000) {
+          notified.codexResetAt = now();
+          notifyImpl('Codex 周额度已重置回满', `Codex 周额度已回满至 ${cdxWk}%，可分流编码/验收任务以均衡反重力与 Codex 额度使用。`);
+        }
+      }
+      notified.codexPrevWkPct = cdxWk;
     }
   }
 
@@ -504,6 +577,38 @@ export function createQuotaPilotBackend({
         resolve(false);
       });
     });
+  }
+
+  async function pollCodexQuota({ forceProbe = false } = {}) {
+    if (codexBusy || disposed) return false;
+    codexBusy = true;
+    try {
+      const ts = now();
+      if (!forceProbe && codexCachePath) {
+        const cached = readOverseerRateLimitsCache({
+          cachePath: codexCachePath,
+          nowMs: ts,
+          maxAgeMs: DEFAULT_CODEX_CACHE_MAX_AGE_MS,
+        });
+        if (cached?.available) {
+          codexObs = cached;
+          const state = persistAndNotifyUi();
+          evaluateNotifications(state);
+          return true;
+        }
+      }
+      const probed = await codexProbeImpl({ env, now });
+      if (probed?.available || !codexObs?.available) {
+        codexObs = probed || summarizeCodexQuota({ status: 'unavailable' }, { nowMs: now(), source: 'none' });
+        const state = persistAndNotifyUi();
+        evaluateNotifications(state);
+      }
+      return Boolean(probed?.available);
+    } catch {
+      return false;
+    } finally {
+      codexBusy = false;
+    }
   }
 
   async function refreshBigQuery() {
@@ -680,8 +785,11 @@ export function createQuotaPilotBackend({
     const saMeta = config.credentialsPath ? loadServiceAccountMeta(config.credentialsPath) : null;
     refreshSystemByok();
     const byokSum = buildByokSummary();
-    const cliOk = await pollCliQuota();
-    const bqResult = await refreshBigQuery();
+    const [cliOk, codexOk, bqResult] = await Promise.all([
+      pollCliQuota(),
+      pollCodexQuota({ forceProbe: true }),
+      refreshBigQuery(),
+    ]);
     lastDiagnostics = {
       checkedAt: now(),
       activeMode: getActiveMode(),
@@ -689,6 +797,7 @@ export function createQuotaPilotBackend({
       nodeExeFound: Boolean(nodeExe),
       agyCliFound: Boolean(agyExe),
       agyUsageOk: cliOk || ultraSource === 'cli',
+      codexQuotaOk: Boolean(codexOk || codexObs?.available),
       configEnableAdc: enableAdcFlag,
       saValid: Boolean(saMeta),
       saProjectMatch: Boolean(saMeta && (!config.projectId || saMeta.projectId === config.projectId)),
@@ -713,9 +822,13 @@ export function createQuotaPilotBackend({
         return cancelSwitch();
       case 'refresh': {
         refreshSystemByok();
-        const [cliOk, bq] = await Promise.all([pollCliQuota(), refreshBigQuery()]);
+        const [cliOk, codexOk, bq] = await Promise.all([
+          pollCliQuota(),
+          pollCodexQuota({ forceProbe: true }),
+          refreshBigQuery(),
+        ]);
         persistAndNotifyUi();
-        return { ok: true, cliOk, bqStatus: bq?.status || 'unknown' };
+        return { ok: true, cliOk, codexOk, bqStatus: bq?.status || 'unknown' };
       }
       case 'toggleAutoSwitch': {
         const next = configStore.update({ autoSwitchOnZero: Boolean(action.enabled) });
@@ -861,6 +974,8 @@ export function createQuotaPilotBackend({
         minGeminiPct: state.ultra.minGeminiPct,
         source: state.ultra.source,
       },
+      codex: state.codex,
+      balanceAdvice: state.balanceAdvice,
       credits: state.credits,
       prepay: state.prepay,
       byok: state.byok,
@@ -882,6 +997,7 @@ export function createQuotaPilotBackend({
     startupTimer = setTimeout(() => {
       if (disposed) return;
       if (shouldAutoPollCliQuota({ activeMode: getActiveMode(), hasUltraGroups: Boolean(ultraGroups) })) void pollCliQuota();
+      void pollCodexQuota({ forceProbe: false });
       void refreshBigQuery();
     }, 3500);
     startupTimer.unref?.();
@@ -894,6 +1010,11 @@ export function createQuotaPilotBackend({
     }, CLI_QUOTA_POLL_MS);
     cliPollTimer.unref?.();
 
+    codexPollTimer = setInterval(() => {
+      if (!disposed) void pollCodexQuota({ forceProbe: false });
+    }, CODEX_QUOTA_POLL_MS);
+    codexPollTimer.unref?.();
+
     bqPollTimer = setInterval(() => {
       if (!disposed) void refreshBigQuery();
     }, BQ_POLL_MS);
@@ -905,6 +1026,7 @@ export function createQuotaPilotBackend({
     clearSwitchTimer();
     clearTimeout(startupTimer);
     clearInterval(cliPollTimer);
+    clearInterval(codexPollTimer);
     clearInterval(bqPollTimer);
   }
 
@@ -921,6 +1043,7 @@ export function createQuotaPilotBackend({
     observeHostQuota,
     observeConversationUsage,
     pollCliQuota,
+    pollCodexQuota,
     refreshBigQuery,
     handleAction,
     readDeckState,
