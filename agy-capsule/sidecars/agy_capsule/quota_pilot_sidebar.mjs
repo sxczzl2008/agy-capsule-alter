@@ -20,11 +20,11 @@ export const QUOTA_PILOT_SIDEBAR_CSS = `
     .qp-tag[data-route="monthly"] { background: linear-gradient(90deg, color-mix(in srgb, #0d9488 18%, transparent), color-mix(in srgb, #d97706 18%, transparent)); color: #2dd4bf; }
     .qp-tag[data-route="vertex"] { background: color-mix(in srgb, #0d9488 16%, transparent); color: #2dd4bf; }
     .qp-tag[data-route="byok"] { background: color-mix(in srgb, #d97706 16%, transparent); color: #f59e0b; }
-    .qp-tag[data-route="codex"] { background: color-mix(in srgb, #8b5cf6 16%, transparent); color: #a78bfa; }
-    .qp-balance { margin: 0 0 8px; padding: 6px 9px; border-radius: 6px; font-size: 11.5px; line-height: 1.4; background: color-mix(in srgb, #8b5cf6 12%, transparent); border: 1px solid color-mix(in srgb, #8b5cf6 28%, transparent); color: #c4b5fd; }
-    .qp-balance[data-level="codex"] { background: color-mix(in srgb, #22c55e 12%, transparent); border-color: color-mix(in srgb, #22c55e 32%, transparent); color: #4ade80; }
-    .qp-balance[data-level="agy"] { background: color-mix(in srgb, #3b82f6 12%, transparent); border-color: color-mix(in srgb, #3b82f6 32%, transparent); color: #93c5fd; }
-    .qp-balance[data-level="warn"] { background: color-mix(in srgb, #eab308 13%, transparent); border-color: color-mix(in srgb, #eab308 32%, transparent); color: #fde047; }
+    .qp-tag[data-route="codex"] { background: color-mix(in srgb, #7c3aed 14%, transparent); color: #7c3aed; }
+    .qp-balance { margin: 0 0 8px; padding: 6px 9px; border-radius: 6px; font-size: 11.5px; font-weight: 500; line-height: 1.4; background: color-mix(in srgb, #7c3aed 10%, transparent); border: 1px solid color-mix(in srgb, #7c3aed 26%, transparent); color: #7c3aed; }
+    .qp-balance[data-level="codex"] { background: color-mix(in srgb, #16a34a 11%, transparent); border-color: color-mix(in srgb, #16a34a 28%, transparent); color: #16a34a; }
+    .qp-balance[data-level="agy"] { background: color-mix(in srgb, #2563eb 10%, transparent); border-color: color-mix(in srgb, #2563eb 26%, transparent); color: #2563eb; }
+    .qp-balance[data-level="warn"] { background: color-mix(in srgb, #d97706 12%, transparent); border-color: color-mix(in srgb, #d97706 28%, transparent); color: #b45309; }
     .qp-balance[hidden] { display: none; }
     .qp-box-v { font-size: 14px; font-weight: 600; }
     .qp-box-s { font-size: 11px; color: var(--muted-foreground, #8e8e93); margin-top: 3px; }

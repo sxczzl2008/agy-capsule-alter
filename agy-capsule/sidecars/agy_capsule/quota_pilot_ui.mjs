@@ -65,7 +65,7 @@ export const QUOTA_PILOT_CSS = `
   .dk-pilot-tag[data-route="monthly"] { background: linear-gradient(90deg, color-mix(in srgb, #0d9488 18%, transparent), color-mix(in srgb, #d97706 18%, transparent)); color: #0f766e; border: 1px solid color-mix(in srgb, #0d9488 26%, transparent); }
   .dk-pilot-tag[data-route="vertex"] { background: color-mix(in srgb, #0d9488 15%, transparent); color: #0d9488; }
   .dk-pilot-tag[data-route="byok"] { background: color-mix(in srgb, #d97706 16%, transparent); color: #d97706; }
-  .dk-pilot-tag[data-route="codex"] { background: color-mix(in srgb, #8b5cf6 16%, transparent); color: #a78bfa; }
+  .dk-pilot-tag[data-route="codex"] { background: color-mix(in srgb, #7c3aed 13%, transparent); color: #7c3aed; }
   .dk-pilot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; line-height: 1.45; }
   .dk-pilot-muted { opacity: .68; font-size: 10.5px; }
   .dk-pilot-bar { height: 5px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, currentColor 12%, transparent); margin: 4px 0; }
@@ -82,10 +82,10 @@ export const QUOTA_PILOT_CSS = `
   .dk-pilot-subbar-row > span:first-child { width: 22px; opacity: .74; flex: none; }
   .dk-pilot-subbar-row > .dk-pilot-bar { flex: 1; margin: 0; height: 4px; }
   .dk-pilot-subbar-row > span:last-child { min-width: 30px; text-align: right; font-weight: 600; flex: none; }
-  .dk-pilot-advice { margin-top: 4px; padding: 3px 6px; border-radius: 5px; font-size: 10.5px; line-height: 1.35; background: color-mix(in srgb, #8b5cf6 12%, transparent); color: #c4b5fd; }
-  .dk-pilot-advice[data-level="codex"] { background: color-mix(in srgb, #22c55e 14%, transparent); color: #4ade80; }
-  .dk-pilot-advice[data-level="agy"] { background: color-mix(in srgb, #3b82f6 14%, transparent); color: #93c5fd; }
-  .dk-pilot-advice[data-level="warn"] { background: color-mix(in srgb, #eab308 14%, transparent); color: #fde047; }
+  .dk-pilot-advice { margin-top: 4px; padding: 3px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 500; line-height: 1.35; background: color-mix(in srgb, #7c3aed 10%, transparent); color: #7c3aed; }
+  .dk-pilot-advice[data-level="codex"] { background: color-mix(in srgb, #16a34a 11%, transparent); color: #16a34a; }
+  .dk-pilot-advice[data-level="agy"] { background: color-mix(in srgb, #2563eb 10%, transparent); color: #2563eb; }
+  .dk-pilot-advice[data-level="warn"] { background: color-mix(in srgb, #d97706 12%, transparent); color: #b45309; }
   .dk-pilot-advice[hidden] { display: none; }
   .dk-pilot-alert { margin-top: 6px; padding: 5px 7px; border-radius: 6px; font-size: 11px; line-height: 1.35; background: color-mix(in srgb, #ef4444 14%, transparent); color: #fca5a5; border: 1px solid color-mix(in srgb, #ef4444 35%, transparent); }
   .dk-pilot-alert[data-level="warn"] { background: color-mix(in srgb, #eab308 14%, transparent); color: #fde047; border-color: color-mix(in srgb, #eab308 35%, transparent); }
