@@ -121,7 +121,7 @@ export function createVersionPanel(root, check, saveSettings, install, now = Dat
       if (!update?.manual && !installing()) update = null;
     }
     enabled = prefs.notifyUpdates === true;
-    capsuleEnabled = prefs.showUpdateCapsule !== false;
+    capsuleEnabled = prefs.showUpdateCapsule === true;
     render();
   }
   async function checkAutomatically() {

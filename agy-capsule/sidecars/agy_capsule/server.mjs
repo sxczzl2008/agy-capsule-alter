@@ -129,7 +129,7 @@ function triggerAutoVersionCheck() {
 function readUpdateState() {
   const prefs = settingsStore.read();
   const notifyUpdates = prefs.notifyUpdates === true;
-  const showUpdateCapsule = notifyUpdates && prefs.showUpdateCapsule !== false;
+  const showUpdateCapsule = notifyUpdates && prefs.showUpdateCapsule === true;
   if (notifyUpdates && showUpdateCapsule) triggerAutoVersionCheck();
   else if (!updateFlow.update?.manual && !isUpdateInstalling()) updateFlow.update = null;
   const update = updateFlow.update;

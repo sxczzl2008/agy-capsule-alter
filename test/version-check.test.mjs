@@ -191,14 +191,15 @@ test('GitHub rate limits without a usable deadline back off and eventually wait 
   assert.equal(calls, 6);
 });
 
-test('the version notification and footer capsule settings default on for old settings and persist only booleans', t => {
+test('the version notification defaults on while footer capsule defaults off for old settings and persists only booleans', t => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-version-setting-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, 'settings.json');
   writeFileSync(path, '{"language":"zh-TW"}');
   const store = createSettingsStore(path);
   assert.equal(store.read().notifyUpdates, true);
-  assert.equal(store.read().showUpdateCapsule, true);
+  assert.equal(store.read().showUpdateCapsule, false);
+  assert.equal(store.update({ showUpdateCapsule: true }).showUpdateCapsule, true);
   assert.equal(store.update({ notifyUpdates: false }).notifyUpdates, false);
   assert.equal(store.read().showUpdateCapsule, true, 'toggling notifyUpdates keeps showUpdateCapsule intact');
   assert.equal(store.update({ showUpdateCapsule: false }).showUpdateCapsule, false);
@@ -270,7 +271,7 @@ test('sidebar renders all three languages, dismisses automatic prompts and repor
   assert.doesNotMatch(UI_HTML, /setting-notify-updates|data-setting-card="notifyUpdates"|version-setting-help/);
   assert.ok(UI_HTML.includes(`id="version-number">v${CURRENT_VERSION}</strong>`));
   assert.match(UI_HTML, /class="pv-swatch" id="version-notify" aria-pressed="true" data-active="true"/);
-  assert.match(UI_HTML, /class="pv-swatch" id="version-capsule" aria-pressed="true" data-active="true" data-toggle-setting="showUpdateCapsule"/);
+  assert.match(UI_HTML, /class="pv-swatch" id="version-capsule" aria-pressed="false" data-active="false" data-toggle-setting="showUpdateCapsule"/);
   assert.match(UI_HTML, /class="version-head" role="status" aria-atomic="true">\s*<strong id="version-available"><\/strong>\s*<a class="version-link" id="version-release"[^>]*><\/a>\s*<p class="version-feedback" id="version-status">/);
   assert.match(UI_HTML, /id="version-release" target="_blank" rel="noopener noreferrer"/);
   nodes.release.dataset.releasesUrl = 'https://github.com/Lumidarin/agy-capsule/releases';
