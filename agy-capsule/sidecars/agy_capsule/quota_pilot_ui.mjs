@@ -22,12 +22,12 @@ export const QUOTA_PILOT_CSS = `
     border-color: color-mix(in srgb, #f59e0b 38%, transparent);
   }
   .dk-grp[data-el="grpPilot"][data-pilot-tone="warn"] .dk-pill-pilot {
-    color: #eab308;
+    color: light-dark(#b45309, #eab308);
     background: color-mix(in srgb, #eab308 13%, transparent);
     border-color: color-mix(in srgb, #eab308 38%, transparent);
   }
   .dk-grp[data-el="grpPilot"][data-pilot-tone="danger"] .dk-pill-pilot {
-    color: #f87171;
+    color: light-dark(#dc2626, #f87171);
     background: color-mix(in srgb, #ef4444 15%, transparent);
     border-color: color-mix(in srgb, #ef4444 45%, transparent);
   }
@@ -40,6 +40,10 @@ export const QUOTA_PILOT_CSS = `
   .dk-pilot-cdx[hidden] { display: none; }
   #deck-metrics-strip.dk-hide-pilot-detail .dk-pilot-detail { display: none; }
   .dk-pilot-pop { width: 304px; max-width: min(328px, var(--dk-pop-max-width, 328px)); max-height: min(76vh, 580px); overflow-y: auto; font-variant-numeric: tabular-nums; }
+  :host-context(.light) #deck-metrics-strip:not([data-panel-contrast="dark"]) .dk-pilot-pop,
+  #deck-metrics-strip[data-panel-contrast="light"] .dk-pilot-pop { color-scheme: light; }
+  :host-context(.dark) #deck-metrics-strip:not([data-panel-contrast="light"]) .dk-pilot-pop,
+  #deck-metrics-strip[data-panel-contrast="dark"] .dk-pilot-pop { color-scheme: dark; }
   .dk-pilot-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
   .dk-pilot-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, #2563eb 15%, transparent); color: #2563eb; }
   .dk-pilot-badge[data-mode="vertex"] { background: color-mix(in srgb, #0d9488 16%, transparent); color: #0d9488; }
@@ -54,6 +58,8 @@ export const QUOTA_PILOT_CSS = `
   .dk-pilot-pool[data-route="byok"]::before { background: #d97706; }
   .dk-pilot-pool[data-route="codex"]::before { background: #8b5cf6; }
   .dk-pilot-pool[data-usable="true"][data-route="ultra"] { border-color: color-mix(in srgb, #2563eb 38%, transparent); background: color-mix(in srgb, #2563eb 6%, transparent); }
+  .dk-pilot-pool[data-route="ultra"][data-emergency="true"] { border-color: rgba(239, 68, 68, 0.34); background: rgba(239, 68, 68, 0.11); }
+  .dk-pilot-pool[data-route="ultra"][data-emergency="true"]::before { background: #ef4444; }
   .dk-pilot-pool[data-usable="true"][data-route="monthly"] { border-color: color-mix(in srgb, #0d9488 38%, transparent); background: color-mix(in srgb, #0d9488 5.5%, transparent); }
   .dk-pilot-pool[data-usable="true"][data-route="vertex"] { border-color: color-mix(in srgb, #0d9488 40%, transparent); background: color-mix(in srgb, #0d9488 6%, transparent); }
   .dk-pilot-pool[data-usable="true"][data-route="byok"] { border-color: color-mix(in srgb, #d97706 42%, transparent); background: color-mix(in srgb, #f59e0b 6.5%, transparent); }
@@ -85,18 +91,19 @@ export const QUOTA_PILOT_CSS = `
   .dk-pilot-advice { margin-top: 4px; padding: 3px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 500; line-height: 1.35; background: color-mix(in srgb, #7c3aed 10%, transparent); color: #7c3aed; }
   .dk-pilot-advice[data-level="codex"] { background: color-mix(in srgb, #16a34a 11%, transparent); color: #16a34a; }
   .dk-pilot-advice[data-level="agy"] { background: color-mix(in srgb, #2563eb 10%, transparent); color: #2563eb; }
-  .dk-pilot-advice[data-level="warn"] { background: color-mix(in srgb, #d97706 12%, transparent); color: #b45309; }
+  .dk-pilot-advice[data-level="warn"] { background: light-dark(rgba(217, 119, 6, 0.12), rgba(234, 179, 8, 0.16)); color: light-dark(#92400e, #fcd34d); }
+  .dk-pilot-advice[data-level="emergency"] { background: light-dark(rgba(239, 68, 68, 0.11), rgba(239, 68, 68, 0.18)); color: light-dark(#b91c1c, #fca5a5); border: 1px solid light-dark(rgba(239, 68, 68, 0.28), rgba(248, 113, 113, 0.34)); }
   .dk-pilot-advice[hidden] { display: none; }
-  .dk-pilot-alert { margin-top: 6px; padding: 5px 7px; border-radius: 6px; font-size: 11px; line-height: 1.35; background: color-mix(in srgb, #ef4444 14%, transparent); color: #fca5a5; border: 1px solid color-mix(in srgb, #ef4444 35%, transparent); }
-  .dk-pilot-alert[data-level="warn"] { background: color-mix(in srgb, #eab308 14%, transparent); color: #fde047; border-color: color-mix(in srgb, #eab308 35%, transparent); }
+  .dk-pilot-alert { margin-top: 6px; padding: 6px 8px; border-radius: 6px; font-size: 11px; font-weight: 500; line-height: 1.4; background: light-dark(rgba(239, 68, 68, 0.10), rgba(239, 68, 68, 0.16)); color: light-dark(#b91c1c, #fca5a5); border: 1px solid light-dark(rgba(239, 68, 68, 0.32), rgba(239, 68, 68, 0.38)); }
+  .dk-pilot-alert[data-level="warn"] { background: light-dark(rgba(217, 119, 6, 0.11), rgba(234, 179, 8, 0.15)); color: light-dark(#92400e, #fde047); border-color: light-dark(rgba(217, 119, 6, 0.34), rgba(234, 179, 8, 0.38)); }
   .dk-pilot-alert[hidden] { display: none; }
-  .dk-pilot-status { margin-top: 6px; font-size: 11px; color: #93c5fd; line-height: 1.35; }
-  .dk-pilot-status[data-err="true"] { color: #fca5a5; }
+  .dk-pilot-status { margin-top: 6px; font-size: 11px; color: light-dark(#1d4ed8, #93c5fd); line-height: 1.35; }
+  .dk-pilot-status[data-err="true"] { color: light-dark(#b91c1c, #fca5a5); }
   .dk-pilot-status:empty { display: none; }
   .dk-pilot-foot { display: flex; flex-direction: column; gap: 7px; margin-top: 8px; padding-top: 7px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
   .dk-pilot-foot-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .dk-pilot-toggle { display: inline-flex; align-items: center; gap: 4px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); background: transparent; color: inherit; font: inherit; font-size: 10.5px; padding: 3px 7px; border-radius: 6px; cursor: pointer; opacity: .82; }
-  .dk-pilot-toggle[data-active="true"] { border-color: color-mix(in srgb, #14b8a6 55%, transparent); background: color-mix(in srgb, #14b8a6 16%, transparent); color: #2dd4bf; opacity: 1; }
+  .dk-pilot-toggle[data-active="true"] { border-color: light-dark(rgba(13, 148, 136, 0.45), rgba(20, 184, 166, 0.55)); background: light-dark(rgba(13, 148, 136, 0.12), rgba(20, 184, 166, 0.16)); color: light-dark(#0f766e, #2dd4bf); opacity: 1; }
   .dk-pilot-btns { display: inline-flex; align-items: center; gap: 5px; }
   .dk-pilot-routes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
   .dk-pilot-btn { border: 0; border-radius: 6px; padding: 4px 7px; font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; color: #fff; background: #0d9488; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -286,7 +293,7 @@ export function renderQuotaPilotUi(root, state, isChild) {
 
   let tone = 'normal';
   if (credits.cashAlert || prepay.autoRechargeCritical) tone = 'danger';
-  else if (mode === 'ultra' && minPct !== null && minPct <= 0) tone = 'danger';
+  else if (mode === 'ultra' && minPct !== null && minPct <= 15) tone = 'danger';
   else if (prepay.autoRechargeRisk || prepay.touchedWhileCreditsRemain || prepay.lowBalanceWarning) tone = 'warn';
   else if (mode === 'ultra' && minPct !== null && minPct <= (cfg.warnThresholdPct || 20)) tone = 'warn';
   else if (mode !== 'byok' && (credits.belowSafetyFloor || credits.monthlyLagWarning)) tone = 'warn';
@@ -320,11 +327,11 @@ export function renderQuotaPilotUi(root, state, isChild) {
       const cdxMin = typeof codex.minPct === 'number' ? codex.minPct : null;
       const cdxTone = codex.resetPassed
         ? 'warn'
-        : cdxMin !== null && cdxMin <= 10
+        : cdxMin !== null && cdxMin <= 0
           ? 'danger'
-          : cdxMin !== null && cdxMin <= 25
+          : cdxMin !== null && cdxMin <= 10
             ? 'warn'
-            : (advice?.level === 'codex' || (cdxMin !== null && cdxMin >= 85))
+            : (advice?.level === 'codex' || (cdxMin !== null && cdxMin >= 75))
               ? 'abundant'
               : 'normal';
       pillCdx.dataset.cdxTone = cdxTone;
@@ -355,7 +362,10 @@ export function renderQuotaPilotUi(root, state, isChild) {
   const monthlySec = get('monthlySec');
   const trialSec = get('trialSec');
   const prepaySecEl = get('prepaySec');
-  if (subSec) subSec.dataset.usable = String(mode === 'ultra');
+  if (subSec) {
+    subSec.dataset.usable = String(mode === 'ultra');
+    subSec.dataset.emergency = String(Boolean(ultra.available && minPct !== null && minPct <= 15));
+  }
   if (monthlySec) monthlySec.dataset.usable = String(mode === 'vertex' || mode === 'byok');
   if (trialSec) trialSec.dataset.usable = String(mode === 'vertex');
   if (prepaySecEl) prepaySecEl.dataset.usable = String(mode === 'byok');
@@ -367,7 +377,7 @@ export function renderQuotaPilotUi(root, state, isChild) {
     const subPct = Math.max(0, Math.min(100, minPct !== null ? minPct : (ultra.gemini5hPct ?? 0)));
     const subBar = get('subBar');
     if (subBar?.firstElementChild) subBar.firstElementChild.style.width = `${subPct}%`;
-    if (subBar) subBar.dataset.alert = String(minPct !== null && minPct <= 0);
+    if (subBar) subBar.dataset.alert = String(minPct !== null && minPct <= 15);
     const r5 = fmtReset(ultra.gemini5hReset);
     const rw = fmtReset(ultra.geminiWkReset);
     const src = ultra.source === 'cli' ? 'CLI 实时探测' : '宿主实时同步';
@@ -399,7 +409,7 @@ export function renderQuotaPilotUi(root, state, isChild) {
           setTxt(get('codex5hVal'), codex.fiveHour.resetPassed ? '待刷' : `${codex.fiveHour.remainingPct}%`);
           const b5 = get('codex5hBar');
           if (b5?.firstElementChild) b5.firstElementChild.style.width = `${codex.fiveHour.resetPassed ? 0 : codex.fiveHour.remainingPct}%`;
-          if (b5) b5.dataset.alert = String(codex.fiveHour.remainingPct <= 15);
+          if (b5) b5.dataset.alert = String(codex.fiveHour.remainingPct <= 0);
         }
       }
       const rWkRow = get('codexWkRow');
@@ -410,7 +420,7 @@ export function renderQuotaPilotUi(root, state, isChild) {
           setTxt(get('codexWkVal'), codex.weekly.resetPassed ? '待刷' : `${codex.weekly.remainingPct}%`);
           const bWk = get('codexWkBar');
           if (bWk?.firstElementChild) bWk.firstElementChild.style.width = `${codex.weekly.resetPassed ? 0 : codex.weekly.remainingPct}%`;
-          if (bWk) bWk.dataset.alert = String(codex.weekly.remainingPct <= 15);
+          if (bWk) bWk.dataset.alert = String(codex.weekly.remainingPct <= 0);
         }
       }
       const cdxMeta = [];
@@ -522,6 +532,9 @@ export function renderQuotaPilotUi(root, state, isChild) {
     } else if (credits.monthlyLagWarning) {
       level = 'warn';
       alertMsg = `距月底仅 ${credits.monthlyDaysLeft} 天，本月优先池还剩 ${fmtUsd(mRem)}，建议切 Vertex 跑重活。`;
+    } else if (mode === 'ultra' && ultra.available && minPct !== null && minPct <= 15) {
+      level = 'danger';
+      alertMsg = `反重力额度已低于 15% 紧急线（5h ${ultra.gemini5hPct ?? '--'}% / 周 ${ultra.geminiWkPct ?? '--'}%），执行重工程前建议切换到 API 或其他模式以确保工程连续性。`;
     }
     alertBox.hidden = !alertMsg;
     alertBox.dataset.level = level;

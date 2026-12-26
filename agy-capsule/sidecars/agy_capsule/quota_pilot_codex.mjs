@@ -472,65 +472,208 @@ export function probeCodexQuota({
   });
 }
 
-export function computeDispatchBalanceAdvice(ultra, codex, nowMs = Date.now()) {
-  if (!codex?.available || codex.resetPassed) return null;
-  const cdxMin = typeof codex.minPct === 'number' ? codex.minPct : null;
-  const cdxWk = typeof codex.weeklyPct === 'number' ? codex.weeklyPct : cdxMin;
-  if (cdxMin === null) return null;
+export const AGY_EMERGENCY_PCT = 15;
+export const AGY_FLOOR_PCT = 45;
+export const AGY_ABUNDANT_PCT = 75;
 
+function round1(n) {
+  return Math.round(n * 10) / 10;
+}
+
+function fmtHoursLeft(hrs) {
+  if (!Number.isFinite(hrs) || hrs <= 0) return '即将重置';
+  const totalH = Math.max(1, Math.round(hrs));
+  const d = Math.floor(totalH / 24);
+  const h = totalH % 24;
+  return d > 0 ? (h ? `${d}d${h}h` : `${d}d`) : `${totalH}h`;
+}
+
+export function computeDispatchBalanceAdvice(ultra, codex, nowMs = Date.now()) {
   const agyWk = typeof ultra?.geminiWkPct === 'number' ? ultra.geminiWkPct : null;
   const agy5h = typeof ultra?.gemini5hPct === 'number' ? ultra.gemini5hPct : null;
-  const agyMin = typeof ultra?.minGeminiPct === 'number' ? ultra.minGeminiPct : agyWk;
+  const agyMin = typeof ultra?.minGeminiPct === 'number'
+    ? ultra.minGeminiPct
+    : (agyWk !== null && agy5h !== null ? Math.min(agyWk, agy5h) : (agyWk ?? agy5h));
+  const agyWkResetMs = ultra?.geminiWkReset ? Date.parse(String(ultra.geminiWkReset)) : NaN;
+  const agyWkHrsLeft = Number.isFinite(agyWkResetMs) && agyWkResetMs > nowMs
+    ? (agyWkResetMs - nowMs) / 3_600_000
+    : null;
+  const agyDaysLeft = agyWkHrsLeft !== null ? Math.max(0.25, agyWkHrsLeft / 24) : null;
+  const agyWorkablePct = agyWk !== null ? Math.max(0, agyWk - AGY_FLOOR_PCT) : null;
+  const agyRawDailyPct = agyWk !== null && agyDaysLeft !== null ? round1(agyWk / agyDaysLeft) : null;
+  const agyWorkDailyPct = agyWorkablePct !== null && agyDaysLeft !== null ? round1(agyWorkablePct / agyDaysLeft) : null;
 
-  // Expiring Codex weekly quota within 24h while still >= 30% remaining
-  if (codex.weekly?.resetsAtSec && typeof codex.weeklyPct === 'number' && codex.weeklyPct >= 30) {
-    const hrsLeft = (codex.weekly.resetsAtSec * 1000 - nowMs) / 3_600_000;
-    if (hrsLeft > 0 && hrsLeft <= 24) {
+  const agyEmergency = agyMin !== null && agyMin <= AGY_EMERGENCY_PCT;
+  const agyAtFloor = agyMin !== null && agyMin <= AGY_FLOOR_PCT;
+  const agyAbundant = agyWk !== null && agyWk >= AGY_ABUNDANT_PCT && (agy5h === null || agy5h >= AGY_ABUNDANT_PCT);
+  const agyZone = agyEmergency ? 'emergency' : agyAtFloor ? 'floor' : agyAbundant ? 'abundant' : 'normal';
+
+  const cdxReady = Boolean(codex?.available && !codex.resetPassed);
+  const cdxMin = cdxReady && typeof codex.minPct === 'number' ? codex.minPct : null;
+  const cdxWk = cdxReady
+    ? (typeof codex.weeklyPct === 'number' ? codex.weeklyPct : cdxMin)
+    : null;
+  const cdx5h = cdxReady && typeof codex.fiveHourPct === 'number' ? codex.fiveHourPct : null;
+  const cdxWkResetMs = cdxReady
+    ? (codex.weekly?.resetsAtSec ? codex.weekly.resetsAtSec * 1000 : (codex.weeklyReset ? Date.parse(String(codex.weeklyReset)) : NaN))
+    : NaN;
+  const cdxWkHrsLeft = Number.isFinite(cdxWkResetMs) && cdxWkResetMs > nowMs
+    ? (cdxWkResetMs - nowMs) / 3_600_000
+    : null;
+  const cdxDaysLeft = cdxWkHrsLeft !== null ? Math.max(0.25, cdxWkHrsLeft / 24) : null;
+  const cdxWorkablePct = cdxWk !== null ? Math.max(0, cdxWk) : null;
+  const cdxDailyPct = cdxWk !== null && cdxDaysLeft !== null ? round1(cdxWk / cdxDaysLeft) : null;
+  const cdxExhausted = cdxMin !== null && cdxMin <= 0;
+
+  const metrics = {
+    agyWkPct: agyWk,
+    agy5hPct: agy5h,
+    agyMinPct: agyMin,
+    agyWkHrsLeft: agyWkHrsLeft !== null ? round1(agyWkHrsLeft) : null,
+    agyRawDailyPct,
+    agyWorkDailyPct,
+    agyZone,
+    cdxWkPct: cdxWk,
+    cdx5hPct: cdx5h,
+    cdxMinPct: cdxMin,
+    cdxWkHrsLeft: cdxWkHrsLeft !== null ? round1(cdxWkHrsLeft) : null,
+    cdxDailyPct,
+    thresholds: {
+      emergencyPct: AGY_EMERGENCY_PCT,
+      floorPct: AGY_FLOOR_PCT,
+      abundantPct: AGY_ABUNDANT_PCT,
+      codexFloorPct: 0,
+    },
+  };
+
+  const agyPair = `5h ${agy5h ?? '--'}% / 周 ${agyWk ?? '--'}%`;
+  const agyPart = agyWk !== null
+    ? `反重力周${agyWk}%${agyWkHrsLeft !== null ? `·${fmtHoursLeft(agyWkHrsLeft)}` : ''}${agyWorkDailyPct !== null ? `(可施工${agyWorkDailyPct}%/d)` : ''}`
+    : (agy5h !== null ? `反重力5h ${agy5h}%` : '');
+  const cdxPart = cdxWk !== null
+    ? `Codex周${cdxWk}%${cdxWkHrsLeft !== null ? `·${fmtHoursLeft(cdxWkHrsLeft)}` : ''}${cdxDailyPct !== null ? `(${cdxDailyPct}%/d)` : ''}`
+    : (cdxMin !== null ? `Codex ${cdxMin}%` : '');
+  const cmpDesc = [agyPart, cdxPart].filter(Boolean).join(' vs ');
+  const resetCreditNote = codex?.resetCreditsAvailable > 0 ? `（另有 Codex 重置券×${codex.resetCreditsAvailable}）` : '';
+
+  if (!cdxReady || cdxMin === null) {
+    if (!agyEmergency) return null;
+    return {
+      level: 'emergency',
+      recommendedHeavy: 'api',
+      short: '紧急·切 API/Vertex',
+      text: `反重力已跌破 ${AGY_EMERGENCY_PCT}% 紧急线（${agyPair}），执行重工程前建议切换到 API 或其他模式以确保工程连续性`,
+      metrics,
+    };
+  }
+
+  // 1. Antigravity below 15% emergency line (either 5h or weekly)
+  if (agyEmergency) {
+    if (cdxExhausted) {
       return {
-        level: 'codex',
-        short: '优先消耗 Codex',
-        text: `Codex 约 ${Math.max(1, Math.ceil(hrsLeft))}h 后重置且尚余 ${codex.weeklyPct}%，建议优先派给 Codex 避免浪费`,
+        level: 'emergency',
+        recommendedHeavy: 'api',
+        short: '紧急·切 API/Vertex',
+        text: `反重力已低于 ${AGY_EMERGENCY_PCT}% 紧急线（${agyPair}）且 Codex 已归零${resetCreditNote}，重工程前建议切换到 API 或其他模式确保连续性`,
+        metrics,
       };
     }
-  }
-
-  if (agyMin !== null && agyMin <= 25 && cdxMin <= 25) {
     return {
-      level: 'warn',
-      short: '双边偏紧',
-      text: `双边额度均偏紧（反重力 ${agyMin}% · Codex ${cdxMin}%），建议控制大上下文或切 Vertex 赠金`,
+      level: 'emergency',
+      recommendedHeavy: 'codex',
+      short: '反重力紧急·强走 Codex',
+      text: `反重力低于 ${AGY_EMERGENCY_PCT}% 紧急线（${agyPair}），重工程强走 Codex（${cdxPart}，可用至 0%）；重工程前建议考虑切 API 或其他模式确保连续性`,
+      metrics,
     };
   }
 
-  if (cdxMin <= 15) {
+  // 2. Codex exhausted (0% on weekly or 5h) — Antigravity takes over or warns if at floor
+  if (cdxExhausted) {
+    if (agyAtFloor) {
+      return {
+        level: 'warn',
+        recommendedHeavy: 'api',
+        short: 'Codex 归零·反重力保底',
+        text: `Codex 已归零且反重力处于 ${AGY_FLOOR_PCT}% 保底线内（${agyPair}）${resetCreditNote}，重工程建议切 Vertex / API，保留反重力指挥余裕`,
+        metrics,
+      };
+    }
     return {
       level: 'agy',
-      short: '反重力主力',
-      text: `Codex 剩余偏低 (${cdxMin}%)，建议暂由反重力主力施工`,
+      recommendedHeavy: 'agy',
+      short: 'Codex 归零·反重力接手',
+      text: `Codex 额度已归零${resetCreditNote}，暂由反重力主力施工（${agyPart || agyPair}）`,
+      metrics,
     };
   }
 
-  if (cdxMin >= 85 && ((agyWk !== null && agyWk <= 75) || (agy5h !== null && agy5h <= 50))) {
-    const agyDesc = agyWk !== null ? `反重力周 ${agyWk}%` : `反重力 5h ${agy5h}%`;
-    const cdxDesc = codex.weeklyPct !== null ? `Codex 周 ${codex.weeklyPct}%` : `Codex ${cdxMin}%`;
+  // 3. Antigravity at or below 45% command floor (either 5h or weekly) while Codex > 0%
+  if (agyAtFloor) {
     return {
       level: 'codex',
-      short: '可分流 Codex',
-      text: `${cdxDesc} 充裕而 ${agyDesc}，建议把独立编码/验收任务分流给 Codex 均衡消耗`,
+      recommendedHeavy: 'codex',
+      short: '保反重力·派 Codex',
+      text: `反重力已触及 ${AGY_FLOOR_PCT}% 保底线（${agyPair}），重工程优先派 Codex（${cdxPart}，可用至 0%）以保全指挥余裕`,
+      metrics,
     };
   }
 
-  if (agyWk !== null && agyWk >= 85 && cdxWk !== null && cdxWk <= 35) {
+  // 4. Antigravity in 75%+ abundant zone (both weekly and 5h >= 75%) — compare reset proximity & workable daily rate
+  if (agyAbundant) {
+    let agyLeadsClearly = false;
+    if (agyWorkDailyPct !== null && cdxDailyPct !== null) {
+      const strongRateLead = agyWorkDailyPct >= cdxDailyPct * 1.25 && (agyWorkDailyPct - cdxDailyPct) >= 4;
+      const agyExpiringLead = agyWkHrsLeft !== null && agyWkHrsLeft <= 24 && agyWorkDailyPct > cdxDailyPct;
+      agyLeadsClearly = strongRateLead || agyExpiringLead;
+    } else if (agyWorkablePct !== null && cdxWorkablePct !== null) {
+      agyLeadsClearly = agyWorkablePct >= cdxWorkablePct + 15;
+    }
+
+    if (agyLeadsClearly) {
+      return {
+        level: 'agy',
+        recommendedHeavy: 'agy',
+        short: '反重力富裕·主力施工',
+        text: `反重力处于 ${AGY_ABUNDANT_PCT}%+ 富裕区且更近刷新（${cmpDesc}），可侧重由反重力直接重工程施工`,
+        metrics,
+      };
+    }
+
+    if (cdxWkHrsLeft !== null && cdxWkHrsLeft <= 24 && cdxWk !== null && cdxWk >= 20) {
+      return {
+        level: 'codex',
+        recommendedHeavy: 'codex',
+        short: '优先消耗 Codex',
+        text: `Codex 约 ${fmtHoursLeft(cdxWkHrsLeft)} 后刷新且尚余 ${cdxWk}%（${cmpDesc}），重工程优先派 Codex 消耗`,
+        metrics,
+      };
+    }
+
     return {
-      level: 'agy',
-      short: '反重力主力',
-      text: `反重力周额度充裕 (${agyWk}%)，建议反重力主力施工以保留 Codex (${cdxWk}%)`,
+      level: 'codex',
+      recommendedHeavy: 'codex',
+      short: '优先派 Codex',
+      text: `双边均充裕或接近，优先派 Codex 施工以保全反重力指挥余裕（${cmpDesc}）`,
+      metrics,
+    };
+  }
+
+  // 5. Antigravity in middle zone (46%..74% — above floor, below 75% abundant line) while Codex > 0%
+  if (cdxWkHrsLeft !== null && cdxWkHrsLeft <= 24 && cdxWk !== null && cdxWk >= 20) {
+    return {
+      level: 'codex',
+      recommendedHeavy: 'codex',
+      short: '优先消耗 Codex',
+      text: `Codex 约 ${fmtHoursLeft(cdxWkHrsLeft)} 后刷新且反重力未达 ${AGY_ABUNDANT_PCT}% 富裕线（${cmpDesc}），重工程优先派 Codex`,
+      metrics,
     };
   }
 
   return {
-    level: 'balanced',
-    short: '双边均衡',
-    text: `双边水位均衡${agyWk !== null ? `（反重力周 ${agyWk}% · Codex ${cdxMin}%）` : `（Codex ${cdxMin}%）`}，按分工正常调度`,
+    level: 'codex',
+    recommendedHeavy: 'codex',
+    short: '优先派 Codex',
+    text: `反重力未达 ${AGY_ABUNDANT_PCT}% 富裕线，重工程优先派 Codex 施工保全指挥余裕（${cmpDesc}）`,
+    metrics,
   };
 }

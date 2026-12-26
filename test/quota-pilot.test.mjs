@@ -32,7 +32,8 @@ import {
   maskApiKey,
 } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_byok_vault.mjs';
 import { evaluateHookEvent, isNativeGeminiModel } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_hook.mjs';
-import { buildRuntimeBundle } from '../agy-capsule/sidecars/agy_capsule/deck_injector.mjs';
+import { QUOTA_PILOT_CSS } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_ui.mjs';
+import { buildRuntimeBundle, toView } from '../agy-capsule/sidecars/agy_capsule/deck_injector.mjs';
 import { BYOK_UI_HTML, UI_HTML } from '../agy-capsule/sidecars/agy_capsule/server.mjs';
 
 test('normalizePilotConfig clamps numbers, sanitizes dates, and keeps safe neutral defaults', () => {
@@ -765,32 +766,114 @@ test('readOverseerRateLimitsCache reuses fresh cache and rejects stale or expire
   }
 });
 
-test('computeDispatchBalanceAdvice and backend Codex polling integrate into deck state and UI bundles', async () => {
-  const nowMs = Date.UTC(2026, 11, 16, 15, 0, 0);
-  const soonSec = Math.floor(nowMs / 1000) + 5 * 3600;
-  const laterSec = Math.floor(nowMs / 1000) + 5 * 86400;
+test('computeDispatchBalanceAdvice enforces 15/45/75 Antigravity lines, 0% Codex floor, reset-rate comparison, and backend polling', async () => {
+  const nowMs = Date.UTC(2026, 11, 16, 17, 10, 0);
+  const isoInHours = (h) => new Date(nowMs + h * 3_600_000).toISOString();
+  const secInHours = (h) => Math.floor((nowMs + h * 3_600_000) / 1000);
+  const laterSec = secInHours(5 * 24);
 
-  const advCodex = computeDispatchBalanceAdvice(
-    { geminiWkPct: 67, gemini5hPct: 81, minGeminiPct: 67 },
-    { available: true, resetPassed: false, minPct: 100, weeklyPct: 100, weekly: { resetsAtSec: laterSec } },
+  // 1. Middle zone (46%..74%): Antigravity below 75% abundant line -> prefer Codex to protect command reserve
+  const advMid = computeDispatchBalanceAdvice(
+    { geminiWkPct: 64, gemini5hPct: 92, minGeminiPct: 64, geminiWkReset: isoInHours(107) },
+    { available: true, resetPassed: false, minPct: 98, weeklyPct: 98, weekly: { resetsAtSec: secInHours(160) } },
     nowMs,
   );
-  assert.equal(advCodex?.level, 'codex');
+  assert.equal(advMid?.level, 'codex');
+  assert.equal(advMid?.recommendedHeavy, 'codex');
+  assert.equal(advMid?.metrics?.agyZone, 'normal');
 
+  // 2. Floor line (<= 45%, including 5h quota): even if weekly is 85%, 5h at 45% triggers floor protection -> Codex
+  const advFloor5h = computeDispatchBalanceAdvice(
+    { geminiWkPct: 85, gemini5hPct: 45, minGeminiPct: 45, geminiWkReset: isoInHours(24) },
+    { available: true, resetPassed: false, minPct: 12, weeklyPct: 12, weekly: { resetsAtSec: secInHours(96) } },
+    nowMs,
+  );
+  assert.equal(advFloor5h?.level, 'codex');
+  assert.equal(advFloor5h?.recommendedHeavy, 'codex');
+  assert.equal(advFloor5h?.metrics?.agyZone, 'floor');
+  assert.match(advFloor5h?.text || '', /45%/);
+
+  // 3. Abundant zone (>= 75% on both weekly and 5h): Antigravity resets much sooner with higher workable daily rate -> AGY heavy
+  const advAgyWins = computeDispatchBalanceAdvice(
+    { geminiWkPct: 88, gemini5hPct: 90, minGeminiPct: 88, geminiWkReset: isoInHours(36) },
+    { available: true, resetPassed: false, minPct: 70, weeklyPct: 70, weekly: { resetsAtSec: secInHours(144) } },
+    nowMs,
+  );
+  assert.equal(advAgyWins?.level, 'agy');
+  assert.equal(advAgyWins?.recommendedHeavy, 'agy');
+  assert.equal(advAgyWins?.metrics?.agyZone, 'abundant');
+
+  // 4. Abundant zone tie / close: both 85% and same 4d reset -> protect Antigravity, prefer Codex
+  const advTie = computeDispatchBalanceAdvice(
+    { geminiWkPct: 85, gemini5hPct: 85, minGeminiPct: 85, geminiWkReset: isoInHours(96) },
+    { available: true, resetPassed: false, minPct: 85, weeklyPct: 85, weekly: { resetsAtSec: secInHours(96) } },
+    nowMs,
+  );
+  assert.equal(advTie?.level, 'codex');
+  assert.equal(advTie?.recommendedHeavy, 'codex');
+
+  // 5. Codex expiring soon within 24h -> burn Codex first
   const advExpiring = computeDispatchBalanceAdvice(
-    { geminiWkPct: 95, gemini5hPct: 95, minGeminiPct: 95 },
-    { available: true, resetPassed: false, minPct: 60, weeklyPct: 60, weekly: { resetsAtSec: soonSec } },
+    { geminiWkPct: 95, gemini5hPct: 95, minGeminiPct: 95, geminiWkReset: isoInHours(120) },
+    { available: true, resetPassed: false, minPct: 60, weeklyPct: 60, weekly: { resetsAtSec: secInHours(5) } },
     nowMs,
   );
   assert.equal(advExpiring?.level, 'codex');
-  assert.match(advExpiring?.text || '', /重置/);
+  assert.match(advExpiring?.text || '', /刷新/);
 
-  const advTight = computeDispatchBalanceAdvice(
-    { geminiWkPct: 20, gemini5hPct: 15, minGeminiPct: 15 },
-    { available: true, resetPassed: false, minPct: 18, weeklyPct: 18, weekly: { resetsAtSec: laterSec } },
+  // 6. Codex can burn all the way to 0% — 5% Codex still preferred over 60% Antigravity; 0% switches to Antigravity
+  const advCdxLow = computeDispatchBalanceAdvice(
+    { geminiWkPct: 60, gemini5hPct: 80, minGeminiPct: 60, geminiWkReset: isoInHours(96) },
+    { available: true, resetPassed: false, minPct: 5, weeklyPct: 5, weekly: { resetsAtSec: secInHours(72) } },
     nowMs,
   );
-  assert.equal(advTight?.level, 'warn');
+  assert.equal(advCdxLow?.recommendedHeavy, 'codex');
+  const advCdxZero = computeDispatchBalanceAdvice(
+    { geminiWkPct: 60, gemini5hPct: 80, minGeminiPct: 60, geminiWkReset: isoInHours(96) },
+    { available: true, resetPassed: false, minPct: 0, weeklyPct: 0, weekly: { resetsAtSec: secInHours(72) } },
+    nowMs,
+  );
+  assert.equal(advCdxZero?.level, 'agy');
+  assert.equal(advCdxZero?.recommendedHeavy, 'agy');
+
+  // 7. Emergency line (<= 15% on either 5h or weekly): warns to switch to API/other mode before heavy work
+  const advEmergWithCdx = computeDispatchBalanceAdvice(
+    { geminiWkPct: 60, gemini5hPct: 14, minGeminiPct: 14, geminiWkReset: isoInHours(96) },
+    { available: true, resetPassed: false, minPct: 50, weeklyPct: 50, weekly: { resetsAtSec: secInHours(96) } },
+    nowMs,
+  );
+  assert.equal(advEmergWithCdx?.level, 'emergency');
+  assert.equal(advEmergWithCdx?.recommendedHeavy, 'codex');
+  assert.match(advEmergWithCdx?.text || '', /15%.*API/);
+
+  const advEmergNoCdx = computeDispatchBalanceAdvice(
+    { geminiWkPct: 12, gemini5hPct: 40, minGeminiPct: 12, geminiWkReset: isoInHours(96) },
+    { available: false, status: 'unavailable' },
+    nowMs,
+  );
+  assert.equal(advEmergNoCdx?.level, 'emergency');
+  assert.equal(advEmergNoCdx?.recommendedHeavy, 'api');
+
+  // 8. Bottom-bar secondary quota popover applies light-red emergency tint to Gemini group at <= 15% (5h or weekly) and never Claude
+  const lowView = toView({
+    prefs: { language: 'zh-CN' },
+    quotaGroups: [
+      { displayName: 'Gemini Models', buckets: [{ window: '5h', remainingFraction: 0.14 }, { window: 'weekly', remainingFraction: 0.64 }] },
+      { displayName: 'Claude and GPT models', buckets: [{ window: '5h', remainingFraction: 0.10 }, { window: 'weekly', remainingFraction: 0.98 }] },
+    ],
+  });
+  assert.match(lowView.quotaHtml, /data-pool="gemini models" data-emergency="true"/);
+  assert.match(lowView.quotaHtml, /dk-q-emergency-note/);
+  assert.match(lowView.quotaHtml, /切换到 API 或其他模式/);
+  assert.doesNotMatch(lowView.quotaHtml, /data-pool="claude and gpt models" data-emergency="true"/);
+
+  const okView = toView({
+    prefs: { language: 'zh-CN' },
+    quotaGroups: [
+      { displayName: 'Gemini Models', buckets: [{ window: '5h', remainingFraction: 0.92 }, { window: 'weekly', remainingFraction: 0.64 }] },
+    ],
+  });
+  assert.doesNotMatch(okView.quotaHtml, /data-emergency="true"|dk-q-emergency-note/);
 
   const dir = mkdtempSync(join(tmpdir(), 'qp-cdx-backend-'));
   const cachePath = join(dir, 'rate-limits.json');
@@ -869,4 +952,13 @@ test('computeDispatchBalanceAdvice and backend Codex polling integrate into deck
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('QUOTA_PILOT_CSS uses adaptive light-dark high-contrast alert/status/toggle colors', () => {
+  assert.match(QUOTA_PILOT_CSS, /\.dk-pilot-alert\[data-level="warn"\][^}]*color:\s*light-dark\(#92400e,\s*#fde047\)/);
+  assert.match(QUOTA_PILOT_CSS, /\.dk-pilot-alert\s*\{[^}]*color:\s*light-dark\(#b91c1c,\s*#fca5a5\)/);
+  assert.match(QUOTA_PILOT_CSS, /\.dk-pilot-status\s*\{[^}]*color:\s*light-dark\(#1d4ed8,\s*#93c5fd\)/);
+  assert.match(QUOTA_PILOT_CSS, /\.dk-pilot-status\[data-err="true"\][^}]*color:\s*light-dark\(#b91c1c,\s*#fca5a5\)/);
+  assert.match(QUOTA_PILOT_CSS, /\.dk-pilot-toggle\[data-active="true"\][^}]*color:\s*light-dark\(#0f766e,\s*#2dd4bf\)/);
+  assert.doesNotMatch(QUOTA_PILOT_CSS, /color:\s*#(fde047|fca5a5|93c5fd|2dd4bf)\s*;/i);
 });

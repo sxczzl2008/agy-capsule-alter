@@ -1,6 +1,6 @@
 # agy-capsule-alter
 
-**简体中文** | [English](./README.en.md)
+**简体中文** | [English](./README.en.md) | [更新日志](./CHANGELOG.md)
 
 > **项目声明**：本仓库是基于开源项目 [Lumidarin/agy-capsule](https://github.com/Lumidarin/agy-capsule)（MIT License）二次修改的**个人自用魔改版**，并非上游官方版本。  
 > 上游原有的上下文占用、多模型配额、缓存状态、生成速度与用量统计等基础能力完整保留，原版说明请参阅 [上游仓库 README](https://github.com/Lumidarin/agy-capsule#readme)。

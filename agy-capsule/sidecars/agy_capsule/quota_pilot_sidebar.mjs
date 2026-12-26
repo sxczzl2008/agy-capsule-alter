@@ -14,6 +14,8 @@ export const QUOTA_PILOT_SIDEBAR_CSS = `
     .qp-box[data-route="vertex"]::before { background: #0d9488; }
     .qp-box[data-route="byok"]::before { background: #d97706; }
     .qp-box[data-route="codex"]::before { background: #8b5cf6; }
+    .qp-box[data-route="ultra"][data-emergency="true"] { background: rgba(239, 68, 68, 0.11); border-color: rgba(239, 68, 68, 0.34); }
+    .qp-box[data-route="ultra"][data-emergency="true"]::before { background: #ef4444; }
     .qp-box-k { display: flex; align-items: center; justify-content: space-between; gap: 5px; font-size: 11px; color: var(--muted-foreground, #8e8e93); margin-bottom: 3px; }
     .qp-tag { font-size: 9.5px; font-weight: 600; padding: 1px 5px; border-radius: 999px; white-space: nowrap; }
     .qp-tag[data-route="ultra"] { background: color-mix(in srgb, #2563eb 15%, transparent); color: #60a5fa; }
@@ -25,6 +27,7 @@ export const QUOTA_PILOT_SIDEBAR_CSS = `
     .qp-balance[data-level="codex"] { background: color-mix(in srgb, #16a34a 11%, transparent); border-color: color-mix(in srgb, #16a34a 28%, transparent); color: #16a34a; }
     .qp-balance[data-level="agy"] { background: color-mix(in srgb, #2563eb 10%, transparent); border-color: color-mix(in srgb, #2563eb 26%, transparent); color: #2563eb; }
     .qp-balance[data-level="warn"] { background: color-mix(in srgb, #d97706 12%, transparent); border-color: color-mix(in srgb, #d97706 28%, transparent); color: #b45309; }
+    .qp-balance[data-level="emergency"] { background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.34); color: #dc2626; }
     .qp-balance[hidden] { display: none; }
     .qp-box-v { font-size: 14px; font-weight: 600; }
     .qp-box-s { font-size: 11px; color: var(--muted-foreground, #8e8e93); margin-top: 3px; }
@@ -61,7 +64,7 @@ export const QUOTA_PILOT_SIDEBAR_STATS_HTML = `
           </div>
         </div>
         <div class="qp-grid">
-          <div class="qp-box" data-route="ultra">
+          <div class="qp-box" data-route="ultra" id="qp-box-ultra">
             <div class="qp-box-k"><span id="qp-k-sub">订阅额度 (跨模式实时)</span><span class="qp-tag" data-route="ultra" id="qp-t-sub">仅订阅</span></div>
             <div class="qp-box-v" id="qp-v-ultra">--</div>
             <div class="qp-box-s" id="qp-s-ultra">等待快照</div>
@@ -152,10 +155,6 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
         if ($('qp-k-sub')) $('qp-k-sub').textContent = planShort + ' 额度 (跨模式实时)';
         if ($('qp-t-sub')) $('qp-t-sub').textContent = '仅 ' + planShort;
         const u = st.ultra || {};
-        if ($('qp-v-ultra')) $('qp-v-ultra').textContent = u.available ? ('5h ' + (u.gemini5hPct ?? '--') + '% · 周 ' + (u.geminiWkPct ?? '--') + '%') : '暂未读取';
-        if ($('qp-s-ultra')) $('qp-s-ultra').textContent = u.available ? ('来源: ' + (u.source === 'cli' ? 'agy CLI' : '宿主实时')) : '点右上角刷新';
-
-        const cdx = st.codex || {};
         const fmtResetShort = (iso) => {
           if (!iso) return '';
           const diff = new Date(iso).getTime() - Date.now();
@@ -166,6 +165,24 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
           if (hrs < 24) return hrs + 'h' + (mins % 60 ? (mins % 60) + 'm' : '') + '后重置';
           return Math.floor(hrs / 24) + 'd' + (hrs % 24) + 'h后重置';
         };
+        const uBox = $('qp-box-ultra');
+        const uEmergency = Boolean(u.available && typeof u.minGeminiPct === 'number' && u.minGeminiPct <= 15);
+        if (uBox) uBox.dataset.emergency = String(uEmergency);
+        if ($('qp-v-ultra')) $('qp-v-ultra').textContent = u.available ? ('5h ' + (u.gemini5hPct ?? '--') + '% · 周 ' + (u.geminiWkPct ?? '--') + '%') : '暂未读取';
+        if ($('qp-s-ultra')) {
+          if (u.available) {
+            const uMeta = [];
+            if (u.gemini5hReset) uMeta.push('5h ' + fmtResetShort(u.gemini5hReset));
+            if (u.geminiWkReset) uMeta.push('周 ' + fmtResetShort(u.geminiWkReset));
+            uMeta.push(u.source === 'cli' ? 'agy CLI' : '宿主实时');
+            if (uEmergency) uMeta.push('低于15%紧急线');
+            $('qp-s-ultra').textContent = uMeta.join(' · ');
+          } else {
+            $('qp-s-ultra').textContent = '点右上角刷新';
+          }
+        }
+
+        const cdx = st.codex || {};
         if ($('qp-t-codex')) $('qp-t-codex').textContent = cdx.planType ? ('CDX · ' + cdx.planType) : 'CDX';
         if ($('qp-v-codex')) {
           if (cdx.available) {

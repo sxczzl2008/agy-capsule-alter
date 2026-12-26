@@ -1,0 +1,48 @@
+# 更新日志（Changelog）
+
+本文件记录个人魔改分支 `agy-capsule-alter` 相对于上游 [Lumidarin/agy-capsule](https://github.com/Lumidarin/agy-capsule) 的版本变更。版本号沿用 `v<上游版本>-alter.<迭代号>` 规则。
+
+---
+
+## v1.10.2-alter.1（2026-12-26）
+
+基于上游 `Lumidarin/agy-capsule` `v1.10.2`。
+
+### 界面与可读性修复
+- **修复浅色主题下底栏「赠金领航」浮层警告文字看不清的问题**：预警提示条（`.dk-pilot-alert[data-level="warn"]`）原写死深色主题用的亮黄文字 `#fde047`，在白/浅黄底上对比度极低；现已为 `.dk-pilot-pop` 绑定跟随宿主 `.light`/`.dark` 与自定义面板背景 `data-panel-contrast` 的 `color-scheme`，统一改用 `light-dark(...)` 双主题高对比度配色：
+  - 黄色预警条：浅色 `#92400e`（深琥珀棕字 + 浅琥珀底）/ 深色 `#fde047`
+  - 红色告警条与调度紧急提示：浅色 `#b91c1c` / 深色 `#fca5a5`
+  - 底部状态提示与报错文案：浅色 `#1d4ed8` / `#b91c1c`，深色 `#93c5fd` / `#fca5a5`
+  - 「归零自动切: 开」开关按钮：浅色 `#0f766e` / 深色 `#2dd4bf`
+- 新增 `QUOTA_PILOT_CSS` 对比度回归单测（`test/quota-pilot.test.mjs`），防止再次引入仅适配深色底的硬编码浅色文字。
+
+### 双边额度分流策略与 15% 紧急红警
+- **升级 Antigravity 与 Codex 双边调度建议引擎**（`quota_pilot_codex.mjs`）：
+  - 引入反重力三道红线（均覆盖 `5h` 与 `周` 额度）：**≤15% 紧急线**、**≤45% 保底线**、**≥75% 富裕线**；Codex 采用 **0% 底线**。
+  - 结合双方周重置倒计时对比可施工日均速率（`%/天`），动态给出优先派 Codex 或侧重反重力直接重工程施工的建议。
+- **≤15% 紧急态多端高亮提示**：当 Gemini `5h` 或周额度跌至 `≤15%` 时，底栏原生配额浮层（仅 Gemini 分组，不影响 Claude/GPT）、赠金领航浮层与侧栏订阅卡片同步呈现浅红告警底色及「切换至 API 或其他模式」提示；侧栏订阅卡片同步展示 `5h` 与周重置倒计时。
+
+### 自 `v1.8.0-alter.4` 以来的累计更新
+- **同步上游 `v1.10.1` / `v1.10.2`**：合并壁纸弹窗豁免、启动面板窄卡适配等上游修复，并默认关闭底栏更新胶囊（`showUpdateCapsule: false`）以节省底栏空间。
+- **Codex 实时额度胶囊（CDX）**：新增无 PII、零黑框闪窗的 `quota_pilot_codex.mjs` 探测模块，优先复用监工缓存并支持 `codex app-server` 单次查询，兼容单周（如 `prolite`）与 `5h + 周` 双窗口账户，在底栏胶囊、浮层与侧栏展示实时额度、Credits 与重置券。
+- **Windows 体验与性能优化**：
+  - 禁用 `agy CLI` 自动更新检查并在 Ultra 缓存有效时跳过空闲轮询，消除后台黑框闪窗。
+  - 消除 `ssh_cdp_bridge` 与 `ls_watchdog` 稳态下的 PowerShell + WMI 冷启动开销。
+  - 修复已完成思考标签在永久微光 span 下未被识别为已结束的问题。
+
+---
+
+## v1.8.0-alter.4（2026-12-10）
+- 新增第 4 池：自有预付余额独立监管（Mode A 守财护栏），含自动充值门槛与后台出账延迟缓冲防呆。
+- 通过 `GetUserStatus` 动态识别真实 Google AI 订阅档位（Free / Plus / Pro / Ultra），四端按可用线路严格分色归类。
+
+## v1.8.0-alter.3（2026-12-10）
+- 新增独立「Gemini API 密钥保险箱」辅栏面板（`/byok`），采用 Windows DPAPI 本地加密托管，实现 `订阅 ↔ Vertex ↔ Gemini API` 无黑框三态切换。
+- 新增 5 级自动降级非破坏性思考正文实时中译（默认仅译已结束思考），支持 `AGY 3P` 持久化 worker 与 `agy-local-model` 跨插件联动。
+- 落地 4 层防泄露机制（仓库外目录隔离、`.gitignore`/`robocopy` 硬排除、隐私守卫单测、`pre-push` 拦截钩子）。
+
+## v1.8.0-alter.2（2026-12-10）
+- 新增 MIT Clean-room 宿主性能优化（`hostPerf`）、Tailwind 样式索引重排、对话流右键菜单及可独立开关的工作台增强（长代码块折叠、4 模式提问导航等）。
+
+## v1.8.0-alter.1（2026-12-10）
+- 初始化 `agy-capsule-alter` 魔改版：底栏「赠金领航」胶囊、脱离式无黑框 Vertex 切换器、零依赖 Node BigQuery 账单对账与 `hooks.json` 防扣卡护栏。

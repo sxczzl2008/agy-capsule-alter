@@ -1,6 +1,6 @@
 # agy-capsule-alter
 
-[简体中文](./README.md) | **English**
+[简体中文](./README.md) | **English** | [Changelog](./CHANGELOG.md)
 
 > **Notice**: This repository is a **personal customized fork** built on top of [Lumidarin/agy-capsule](https://github.com/Lumidarin/agy-capsule) (MIT License), not an official upstream release.  
 > All upstream context, quota, cache, generation-speed, and usage-history features remain intact; see the [upstream README](https://github.com/Lumidarin/agy-capsule#readme) for original documentation.

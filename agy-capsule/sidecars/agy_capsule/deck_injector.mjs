@@ -961,6 +961,39 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
         #deck-metrics-strip .dk-q-meter > span { display: block; height: 100%; border-radius: inherit; }
         #deck-metrics-strip .dk-q-active { display: inline-block; width: 0; height: 4px; flex-shrink: 0; border-radius: 50%; background: currentColor; margin-left: 0; vertical-align: middle; align-self: center; opacity: 0; transform: scale(.5); transition: opacity .2s ease, transform .2s ease, width .2s ease, margin-left .2s ease; }
         #deck-metrics-strip[data-highlight-active-model="true"] .dk-q-group[data-active="true"] .dk-q-active { width: 4px; margin-left: 4px; opacity: 1; transform: scale(1); }
+        #deck-metrics-strip .dk-q-group[data-emergency="true"] { position: relative; z-index: 0; }
+        #deck-metrics-strip .dk-q-group[data-emergency="true"]::before {
+          content: "";
+          position: absolute;
+          inset: -5px -8px -6px;
+          border-radius: 8px;
+          background: rgba(239, 68, 68, 0.10);
+          border: 1px solid rgba(239, 68, 68, 0.24);
+          z-index: -1;
+          pointer-events: none;
+        }
+        #deck-metrics-strip[data-panel-contrast="dark"] .dk-q-group[data-emergency="true"]::before {
+          background: rgba(239, 68, 68, 0.16);
+          border-color: rgba(248, 113, 113, 0.30);
+        }
+        #deck-metrics-strip .dk-q-group[data-emergency="true"] + .dk-q-group { margin-top: calc(var(--agy-section-gap) + 10px); }
+        #deck-metrics-strip .dk-q-emergency-note {
+          grid-column: 1 / -1;
+          contain: inline-size;
+          min-width: 0;
+          margin-top: 5px;
+          padding-top: 4px;
+          border-top: 1px solid rgba(239, 68, 68, 0.18);
+          font-size: 11px;
+          line-height: 1.4;
+          white-space: normal;
+          overflow-wrap: anywhere;
+          color: #b91c1c;
+        }
+        #deck-metrics-strip[data-panel-contrast="dark"] .dk-q-emergency-note {
+          color: #fca5a5;
+          border-top-color: rgba(248, 113, 113, 0.24);
+        }
         /* Shared spacing rules; indicator and marker are independent. */
         #deck-metrics-strip .dk-list { row-gap: var(--agy-row-gap); }
         #deck-metrics-strip .dk-cache-bar { padding-bottom: var(--agy-section-gap); margin-bottom: var(--agy-section-gap); }
@@ -2626,8 +2659,14 @@ function toView(d) {
   }
   const staleNote = quotaStaleNote(d.quotaStaleAt, d.prefs, d.quotaPaused === true);
   if (staleNote) quotaHtml += '<small>' + escapeHtml(staleNote) + '</small>';
+  const quotaLang = ['en', 'zh-CN', 'zh-TW'].includes(d.prefs?.language) ? d.prefs.language :
+    globalThis.__agyCapsulePresentation?.systemLocale(d.prefs) || 'en';
   for (const g of quotaGroups) {
-    quotaHtml += '<div class="dk-q-group" data-pool="' + escapeHtml(g.rawName) + '">';
+    const isGeminiGroup = !g.rawName.includes('claude') && !g.rawName.includes('gpt')
+      && (g.rawName.includes('gemini') || String(g.title || '').toLowerCase().includes('gemini'));
+    const pcts = g.buckets.map(b => b.pctLeft).filter(n => Number.isFinite(n));
+    const isEmergency = isGeminiGroup && pcts.length > 0 && Math.min(...pcts) <= 15;
+    quotaHtml += '<div class="dk-q-group" data-pool="' + escapeHtml(g.rawName) + '"' + (isEmergency ? ' data-emergency="true"' : '') + '>';
     quotaHtml += '<div class="dk-q-title">' + escapeHtml(g.title) + '<span class="dk-q-active" style="color:' + g.activeColor + '" aria-hidden="true"></span></div>';
     for (const b of g.buckets) {
       quotaHtml += '<div class="dk-q-row" data-quota-tooltip="' + escapeHtml(JSON.stringify(b.tooltip)) + '">';
@@ -2638,6 +2677,14 @@ function toView(d) {
       quotaHtml += '  <span class="dk-q-right"><span class="dk-q-pct notranslate" translate="no">' + b.pctLeft + '%</span>' + indicator + '</span>';
       quotaHtml += '  <span class="dk-q-mid notranslate" translate="no">' + escapeHtml(b.resetShort) + '</span>';
       quotaHtml += '</div>';
+    }
+    if (isEmergency) {
+      const emergencyMsg = quotaLang === 'zh-TW'
+        ? '已低於 15% 緊急線，執行重工程前建議切換到 API 或其他模式以確保工程連續性'
+        : quotaLang === 'en'
+          ? 'Below 15% emergency line — consider switching to API or another mode before heavy engineering for continuity.'
+          : '已低于 15% 紧急线，执行重工程前建议切换到 API 或其他模式以确保工程连续性';
+      quotaHtml += '<div class="dk-q-emergency-note">' + escapeHtml(emergencyMsg) + '</div>';
     }
     quotaHtml += '</div>';
   }
