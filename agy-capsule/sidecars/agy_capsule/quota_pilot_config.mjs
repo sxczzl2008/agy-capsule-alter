@@ -14,6 +14,7 @@ export const DEFAULT_PILOT_CONFIG = Object.freeze({
   location: 'global',
   credentialsPath: '',
   // Rolling Google Developer Program credits
+  monthlyLimitAuto: true,
   monthlyPoolLimitUsd: 40,
   monthlyBaselineRemainingUsd: 40,
   monthlyBaselineDate: '', // YYYY-MM-DD (local date when baseline was recorded)
@@ -50,6 +51,15 @@ export const DEFAULT_PILOT_CONFIG = Object.freeze({
   prepayLagBufferUsd: 5,         // Safety cushion for 1-6h BigQuery export lag & pre-deduction holds
 });
 
+export function buildVertexGuidePrompt(planName = '') {
+  const planLabel = String(planName || '').trim() || 'Google AI 订阅';
+  return [
+    `我正在使用 Antigravity 桌面端的 agy-capsule-alter（赠金领航）插件，当前账号检测到的订阅方案为「${planLabel}」。请帮我按最新的官方规则做两件事：`,
+    `1. 用通俗的话解释什么是 GCP Vertex AI、Google Developer Program 每月开发者赠金，以及 GCP 新号试用赠金；帮我核对「${planLabel}」目前是否包含月度赠金、具体额度、滚动有效期，以及 Vertex AI 与 Gemini Developer API 的抵扣范围区别。`,
+    `2. 如果我适合开启，请给我当前最新版本的逐步操作清单：如何在 Google Cloud 控制台关联/查看结算账号与赠金、启用 Vertex AI API、创建最小权限服务账号并下载 JSON 密钥、可选开启 BigQuery 账单导出表，最后把项目 ID、数据集名和服务账号路径填入插件的「赠金领航 → 设置」面板；并提醒我开启「Vertex 模式拦截第三方模型」防扣现风控。`,
+  ].join('\n');
+}
+
 function cleanStr(v, max = 260) {
   if (typeof v !== 'string') return '';
   return v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max);
@@ -77,6 +87,7 @@ export function normalizePilotConfig(raw = {}) {
     datasetId: cleanStr(r.datasetId, 128) || 'billing_export',
     location: cleanStr(r.location, 32) || 'global',
     credentialsPath: cleanStr(r.credentialsPath, 320),
+    monthlyLimitAuto: r.monthlyLimitAuto !== false,
     monthlyPoolLimitUsd: clampNum(r.monthlyPoolLimitUsd, 0, 10000, DEFAULT_PILOT_CONFIG.monthlyPoolLimitUsd),
     monthlyBaselineRemainingUsd: clampNum(r.monthlyBaselineRemainingUsd, 0, 10000, DEFAULT_PILOT_CONFIG.monthlyBaselineRemainingUsd),
     monthlyBaselineDate: cleanDate(r.monthlyBaselineDate),

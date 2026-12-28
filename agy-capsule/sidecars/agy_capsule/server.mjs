@@ -42,7 +42,13 @@ const LAUNCH_WARMUP_GRACE_MS = 1800;
 const settingsStore = createSettingsStore();
 const quotaExporter = createQuotaExporter();
 const quotaHistory = createQuotaHistory();
-const quotaPilot = createQuotaPilotBackend({ onChange: () => { void deckInjector?.tick?.(); } });
+const quotaPilot = createQuotaPilotBackend({
+  onChange: () => { void deckInjector?.tick?.(); },
+  onForceTierRefresh: async () => {
+    userTierCheckedAt = 0;
+    await loadQuotaOnce();
+  },
+});
 const alterConfigStore = createAlterConfigStore();
 const alterStrataBridge = createAlterStrataBridge();
 const alterTranslate = createAlterTranslateBackend({
@@ -237,7 +243,8 @@ const NO_QUOTA = { quotaGroups: [], cloudPaygo: false, hideQuota: false, quotaPa
 let cachedQuota = null;
 let lastQuotaSuccessAt = 0;
 let cachedUserTier = null;
-let userTierChecked = false;
+let userTierCheckedAt = 0;
+const USER_TIER_TTL_MS = 6 * 60 * 60 * 1000;
 let quotaManaged = false;
 let deckPageActive = false;
 let cachedAccountId = '';
@@ -278,7 +285,8 @@ async function loadQuotaOnce() {
     let cloudPaygo = false;
     let userTier = cachedUserTier;
     const prefs = settingsStore.read();
-    if (quotaGroups.length === 0 || !userTierChecked) {
+    const tierStale = !userTierCheckedAt || (Date.now() - userTierCheckedAt >= USER_TIER_TTL_MS);
+    if (quotaGroups.length === 0 || tierStale) {
       // A missing summary alone is not a billing-mode signal. GetUserStatus also
       // supplies the logged-in Google AI subscription tier (Free / Plus / Pro / Ultra)
       // and identifies Cloud pay-as-you-go + account hash for quota history isolation.
@@ -292,7 +300,7 @@ async function loadQuotaOnce() {
             userTier = { id: String(tier.id || ''), name: String(tier.name || '') };
             cachedUserTier = userTier;
           }
-          userTierChecked = true;
+          userTierCheckedAt = Date.now();
           if (quotaGroups.length === 0) {
             cloudPaygo = userTier?.id === 'agy-business-paygo-tier';
           }
@@ -1153,6 +1161,9 @@ if (isMain && (process.env.ANTIGRAVITY_LS_ADDRESS || process.env.ANTIGRAVITY_SID
     if (startupPrefs.launchShowQuota !== false) quotaScheduler.setActive(true);
   }
   if (hasBackgroundQuotaConsumer(startupPrefs)) quotaScheduler.setActive(true);
+  if (!quotaScheduler.getState().active && quotaPilot.getConfig().enabled) {
+    void quotaScheduler.refreshNow({ reason: 'pilot-startup', force: true });
+  }
   if (startupPrefs.bgWallpaperEnabled === true && startupPrefs.bgWallpaper && startupPrefs.bgWallpaper !== 'none') {
     bgWallpaperStore.read(startupPrefs.bgWallpaper);
   }

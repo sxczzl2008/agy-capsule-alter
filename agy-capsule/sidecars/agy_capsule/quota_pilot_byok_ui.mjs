@@ -94,6 +94,7 @@ export function createByokVaultHtml() {
   }
   .route-btn:hover:not(:disabled) { border-color: color-mix(in srgb, var(--fg) 35%, transparent); }
   .route-btn:disabled { opacity: 0.52; cursor: default; }
+  .route-btn[data-dimmed="true"] { opacity: .55; }
   .route-btn[data-active="true"][data-route="ultra"] { border-color: var(--ultra); background: color-mix(in srgb, var(--ultra) 12%, transparent); }
   .route-btn[data-active="true"][data-route="vertex"] { border-color: var(--vertex); background: color-mix(in srgb, var(--vertex) 12%, transparent); }
   .route-btn[data-active="true"][data-route="byok"] { border-color: var(--byok); background: color-mix(in srgb, var(--byok) 13%, transparent); }
@@ -564,6 +565,7 @@ export function createByokVaultHtml() {
     const btnByok = $('route-byok');
     btnUltra.dataset.active = String(mode === 'ultra');
     btnVertex.dataset.active = String(mode === 'vertex');
+    btnVertex.dataset.dimmed = String(!st.configured);
     btnByok.dataset.active = String(mode === 'byok');
 
     btnUltra.disabled = switching || mode === 'ultra';

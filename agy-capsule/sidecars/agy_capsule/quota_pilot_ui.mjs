@@ -1,6 +1,61 @@
 // Bottom-bar Quota Pilot pill & floating popover (serialized into deck_injector runtime bundle).
+import { buildVertexGuidePrompt } from './quota_pilot_config.mjs';
+
+export function vertexHelpHtml(prefix) {
+  const popover = prefix === 'dk-pilot';
+  return `
+    <details class="${prefix}-help"${popover ? ' data-pilot="vertexHelp"' : ''}>
+      <summary>不了解 Vertex AI / GCP 赠金？点此查看简介</summary>
+      <div class="${prefix}-help-body">
+        <div>Vertex AI 是 Google Cloud 官方大模型接口；部分 Google AI 订阅附带每月开发者赠金，新号通常还可申请试用赠金，配置后可在订阅额度用完时接管。因 Google 页面与规则会持续变化，建议直接复制下方提示词发给当前 AI，获取最新分步指引。</div>
+        <button type="button" class="${prefix}-help-copy"${popover ? ' data-pilot="copyVertexGuideBtn"' : ''}>复制 AI 引导提示词</button>
+      </div>
+    </details>`;
+}
+
+export function vertexHelpCss(prefix) {
+  return `
+  .${prefix}-help summary { font-size: 10px; opacity: .62; cursor: pointer; user-select: none; margin: 2px 0 6px; }
+  .${prefix}-help summary:hover { opacity: .95; }
+  .${prefix}-help-body { padding: 7px 9px; border-radius: 6px; background: color-mix(in srgb, currentColor 5%, transparent); font-size: 11px; line-height: 1.5; white-space: normal; }
+  .${prefix}-help-copy { margin-top: 5px; font: inherit; padding: 3px 7px; border-radius: 5px; cursor: pointer; color: light-dark(#1e40af, #bfdbfe); border: 1px solid light-dark(#64748b, #94a3b8); background: light-dark(#eff6ff, #1e293b); }`;
+}
+
+async function copyVertexGuide(button, planName) {
+  const prompt = buildVertexGuidePrompt(planName);
+  let copied = false;
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      copied = true;
+    } catch {
+      // Embedded views may deny the Clipboard API but allow copying a selection.
+    }
+  }
+  if (!copied) {
+    const area = document.createElement('textarea');
+    area.value = prompt;
+    area.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(area);
+    try {
+      area.select();
+      copied = document.execCommand('copy');
+    } catch {
+      copied = false;
+    } finally {
+      area.remove();
+      button.focus({ preventScroll: true });
+    }
+  }
+  button.textContent = copied ? '已复制，粘贴到对话框发给 AI 即可' : '复制失败，请重试';
+  clearTimeout(button._guideTimer);
+  button._guideTimer = setTimeout(() => { button.textContent = '复制 AI 引导提示词'; }, 2500);
+}
+
+export const VERTEX_GUIDE_SCRIPT = `${buildVertexGuidePrompt}\n${copyVertexGuide}`;
 
 export const QUOTA_PILOT_CSS = `
+  ${vertexHelpCss('dk-pilot')}
   .dk-pill-pilot { gap: 4px; font-weight: 500; }
   .dk-grp[data-el="grpPilot"][data-pilot-mode="ultra"] .dk-pill-pilot {
     color: #2563eb;
@@ -66,6 +121,9 @@ export const QUOTA_PILOT_CSS = `
   .dk-pilot-pool[data-usable="true"][data-route="byok"] { border-color: color-mix(in srgb, #d97706 42%, transparent); background: color-mix(in srgb, #f59e0b 6.5%, transparent); }
   .dk-pilot-pool[data-usable="true"][data-route="codex"] { border-color: color-mix(in srgb, #8b5cf6 38%, transparent); background: color-mix(in srgb, #8b5cf6 6%, transparent); }
   .dk-pilot-pool[data-usable="false"] { opacity: .82; }
+  .dk-pilot-pool--unconf { opacity: .72; }
+  .dk-pilot-pool--unconf::before { background: color-mix(in srgb, currentColor 24%, transparent); }
+  .dk-pilot-tag[data-route="muted"] { background: color-mix(in srgb, currentColor 9%, transparent); color: inherit; opacity: .75; }
   .dk-pilot-name { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
   .dk-pilot-tag { font-size: 9.5px; font-weight: 600; padding: 1px 5px; border-radius: 999px; white-space: nowrap; line-height: 1.35; }
   .dk-pilot-tag[data-route="ultra"] { background: color-mix(in srgb, #2563eb 14%, transparent); color: #2563eb; }
@@ -114,6 +172,7 @@ export const QUOTA_PILOT_CSS = `
   .dk-pilot-btn[data-target="vertex"] { background: #0d9488; }
   .dk-pilot-btn[data-target="byok"] { background: #d97706; }
   .dk-pilot-btn[data-active="true"] { opacity: .95; box-shadow: inset 0 0 0 1.5px rgba(255,255,255,0.65); cursor: default; }
+  .dk-pilot-btn[data-dimmed="true"] { opacity: .55; }
   .dk-pilot-btn-ghost { border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; border-radius: 6px; padding: 3px 8px; font: inherit; font-size: 11px; cursor: pointer; }
   .dk-pilot-btn-ghost[hidden], .dk-pilot-btn[hidden] { display: none; }
 `;
@@ -148,16 +207,21 @@ export const QUOTA_PILOT_HTML = `
               <div class="dk-pilot-muted" data-pilot="codexMeta">等待 Codex 额度快照…</div>
               <div class="dk-pilot-advice" data-pilot="balanceAdvice" hidden></div>
             </div>
-            <div class="dk-pilot-pool" data-pilot="trialSec" data-route="vertex" data-usable="false">
+            <div class="dk-pilot-pool" data-pilot="trialSec" data-route="vertex" data-usable="false" hidden>
               <div class="dk-pilot-row"><span class="dk-pilot-name"><span>试用赠金池</span><span class="dk-pilot-tag" data-route="vertex">仅 Vertex · 优先燃尽</span></span><b data-pilot="trialText">--</b></div>
               <div class="dk-pilot-bar" data-pool="trial" data-pilot="trialBar"><i style="width:0%"></i></div>
               <div class="dk-pilot-muted" data-pilot="trialMeta"></div>
             </div>
-            <div class="dk-pilot-pool" data-pilot="monthlySec" data-route="monthly" data-usable="false">
+            <div class="dk-pilot-pool" data-pilot="monthlySec" data-route="monthly" data-usable="false" hidden>
               <div class="dk-pilot-row"><span class="dk-pilot-name"><span>开发者月度滚存池</span><span class="dk-pilot-tag" data-route="monthly">Vertex / API</span></span><b data-pilot="monthlyText">--</b></div>
               <div class="dk-pilot-bar" data-pool="monthly" data-pilot="monthlyBar"><i style="width:0%"></i></div>
               <div class="dk-pilot-muted" data-pilot="monthlyMeta"></div>
             </div>
+            <div class="dk-pilot-pool dk-pilot-pool--unconf" data-pilot="gcpUnconfiguredSec" hidden>
+              <div class="dk-pilot-row"><span class="dk-pilot-name"><span>GCP 赠金</span><span class="dk-pilot-tag" data-route="muted">未配置 · 可选</span></span></div>
+              <div class="dk-pilot-muted" data-pilot="gcpUnconfMeta"></div>
+            </div>
+            ${vertexHelpHtml('dk-pilot')}
             <div class="dk-pilot-pool" data-pilot="prepaySec" data-route="byok" data-usable="false" hidden>
               <div class="dk-pilot-row"><span class="dk-pilot-name"><span>自有预付余额</span><span class="dk-pilot-tag" data-route="byok">Gemini API</span></span><b data-pilot="prepayText">--</b></div>
               <div class="dk-pilot-bar" data-pool="prepay" data-pilot="prepayBar"><i style="width:0%"></i></div>
@@ -192,6 +256,11 @@ export function bindQuotaPilotUi(root) {
   const grp = root?.querySelector?.('[data-el="grpPilot"]');
   if (!grp) return;
   const get = (k) => grp.querySelector(`[data-pilot="${k}"]`);
+  get('copyVertexGuideBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const plan = root._pilotLatest?.plan;
+    return copyVertexGuide(e.currentTarget, plan?.name || plan?.shortName || '');
+  });
   get('refreshBtn')?.addEventListener('click', (e) => {
     e.stopPropagation();
     window.__agyCapsulePilotAction?.({ type: 'refresh' });
@@ -374,8 +443,21 @@ export function renderQuotaPilotUi(root, state, isChild) {
     subSec.dataset.usable = String(mode === 'ultra');
     subSec.dataset.emergency = String(Boolean(ultra.available && minPct !== null && minPct <= 15));
   }
-  if (monthlySec) monthlySec.dataset.usable = String(mode === 'vertex' || mode === 'byok');
-  if (trialSec) trialSec.dataset.usable = String(mode === 'vertex');
+  const gcpUnconfiguredSec = get('gcpUnconfiguredSec');
+  if (gcpUnconfiguredSec) gcpUnconfiguredSec.hidden = Boolean(state.configured);
+  if (!state.configured) {
+    setTxt(get('gcpUnconfMeta'), typeof credits.planMonthlyCreditUsd === 'number' && credits.planMonthlyCreditUsd > 0
+      ? `当前 ${planShort} 方案含每月 +${fmtUsd(credits.planMonthlyCreditUsd)} 开发者赠金，如需启用请前往右侧「赠金领航 → 设置」配置。`
+      : '如需通过 GCP 试用/开发者赠金扩展额度，可前往右侧「赠金领航 → 设置」按需配置。');
+  }
+  if (monthlySec) {
+    monthlySec.hidden = !state.configured;
+    monthlySec.dataset.usable = String(mode === 'vertex' || mode === 'byok');
+  }
+  if (trialSec) {
+    trialSec.hidden = !state.configured || !hasTrial;
+    trialSec.dataset.usable = String(mode === 'vertex');
+  }
   if (prepaySecEl) prepaySecEl.dataset.usable = String(mode === 'byok');
 
   if (ultra.available) {
@@ -472,7 +554,6 @@ export function renderQuotaPilotUi(root, state, isChild) {
   const tBar = get('trialBar');
   if (tBar?.firstElementChild) tBar.firstElementChild.style.width = `${tPct}%`;
   if (tBar) tBar.dataset.alert = String(Boolean(credits.belowSafetyFloor || credits.cashAlert));
-  if (trialSec) trialSec.hidden = !hasTrial;
   let trialMeta = credits.trialDaysLeft != null
     ? `距 ${credits.trialExpiryDate} 剩 ${credits.trialDaysLeft} 天 · 建议日均 ${fmtUsd(credits.trialDailyTargetUsd)}`
     : '未设到期日 · 可在设置中填入';
@@ -512,8 +593,13 @@ export function renderQuotaPilotUi(root, state, isChild) {
     pending: 'BigQuery 正在连接…',
     error: `BigQuery 异常: ${(bq.message || '请体检').slice(0, 42)}`,
   };
-  setTxt(get('bqText'), bqMap[bq.status] || 'BigQuery 就绪');
-  setTxt(get('guardText'), cfg.blockThirdPartyInVertex !== false ? 'Vertex 防误选 Claude: 开' : '防呆: 关');
+  const bqLine = state.configured ? (bqMap[bq.status] || 'BigQuery 就绪') : 'GCP 未配置（如需扩展额度可在右侧设置启用）';
+  setTxt(get('bqText'), bqLine);
+  const guardEl = get('guardText');
+  if (guardEl) {
+    guardEl.hidden = !state.configured;
+    guardEl.textContent = cfg.blockThirdPartyInVertex !== false ? 'Vertex 防误选 Claude: 开' : '防呆: 关';
+  }
   const byokLine = byok.keyCount > 0
     ? `Gemini API 保险箱：${byok.selectedKeyLabel || '默认'} (${byok.selectedKeyMask || '••••'})${byok.keyCount > 1 ? ` · 共${byok.keyCount}把` : ''}`
     : 'Gemini API 保险箱：未录入（右侧「Gemini API 密钥」面板维护）';
@@ -539,15 +625,12 @@ export function renderQuotaPilotUi(root, state, isChild) {
     } else if (prepay.dataStaleWarning) {
       level = 'warn';
       alertMsg = `后台账单数据延迟中${prepay.dataLagHours ? `（约 ${prepay.dataLagHours}h）` : ''}，已按本机实时估算与 ${fmtUsd(prepay.lagBufferUsd)} 缓冲保守核算。`;
-    } else if (!state.configured) {
-      level = 'warn';
-      alertMsg = '尚未配置 GCP 项目与服务账号 JSON，请打开右侧 agy-capsule 侧边栏填写。';
-    } else if (!state.credentialsExist) {
+    } else if (state.configured && !state.credentialsExist) {
       alertMsg = '未找到配置的服务账号 JSON 文件，请检查路径。';
-    } else if (credits.belowSafetyFloor) {
+    } else if (state.configured && credits.belowSafetyFloor) {
       level = 'warn';
       alertMsg = `赠金总额 (${fmtUsd(credits.totalRemainingUsd)}) 已触及安全垫 (${fmtUsd(credits.safetyFloorUsd)})。`;
-    } else if (credits.trialUrgencyWarning || credits.monthlyExpiryWarning) {
+    } else if (state.configured && (credits.trialUrgencyWarning || credits.monthlyExpiryWarning)) {
       level = 'warn';
       const warnings = [];
       if (credits.trialUrgencyWarning) warnings.push(`试用赠金距 ${credits.trialExpiryDate} 到期仅剩 ${credits.trialDaysLeft} 天，还剩 ${fmtUsd(tRem)}（建议日均 ${fmtUsd(credits.trialDailyTargetUsd)}），请优先通过 GCP Vertex AI 消耗。`);
@@ -601,6 +684,7 @@ export function renderQuotaPilotUi(root, state, isChild) {
   }
   if (btnVertex) {
     btnVertex.dataset.active = String(mode === 'vertex');
+    btnVertex.dataset.dimmed = String(!state.configured);
     btnVertex.disabled = switching || mode === 'vertex' || !state.configured || !state.credentialsExist || Boolean(credits.cashAlert);
     setTxt(btnVertex, mode === 'vertex' ? '✓ Vertex' : 'Vertex');
   }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createPilotConfigStore, normalizePilotConfig } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_config.mjs';
+import { buildVertexGuidePrompt, createPilotConfigStore, DEFAULT_PILOT_CONFIG, normalizePilotConfig } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_config.mjs';
 import {
   addMonthsYmd,
   classifyCreditPool,
@@ -11,6 +11,7 @@ import {
   computePrepaySummary,
   estimateGeminiApiCostUsd,
   queryBigQueryBilling,
+  resolvePlanMonthlyCreditUsd,
 } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_bq.mjs';
 import {
   DEFAULT_SUBSCRIPTION_PLAN,
@@ -33,7 +34,8 @@ import {
   maskApiKey,
 } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_byok_vault.mjs';
 import { evaluateHookEvent, isNativeGeminiModel } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_hook.mjs';
-import { QUOTA_PILOT_CSS } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_ui.mjs';
+import { QUOTA_PILOT_CSS, QUOTA_PILOT_HTML, renderQuotaPilotUi } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_ui.mjs';
+import { QUOTA_PILOT_SIDEBAR_SCRIPT } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_sidebar.mjs';
 import { buildRuntimeBundle, toView } from '../agy-capsule/sidecars/agy_capsule/deck_injector.mjs';
 import { BYOK_UI_HTML, UI_HTML } from '../agy-capsule/sidecars/agy_capsule/server.mjs';
 
@@ -45,6 +47,9 @@ test('normalizePilotConfig clamps numbers, sanitizes dates, and keeps safe neutr
   assert.equal(def.blockThirdPartyInVertex, true);
   assert.equal(def.autoSwitchOnZero, false);
   assert.equal(def.autoFallbackToByok, true);
+  assert.equal(DEFAULT_PILOT_CONFIG.monthlyLimitAuto, true);
+  assert.equal(def.monthlyLimitAuto, true);
+  assert.equal(normalizePilotConfig({ monthlyLimitAuto: false }).monthlyLimitAuto, false);
   assert.equal(def.includeFutureMonthlyInTarget, false);
   assert.equal(def.trialUrgencyDays, 14);
   assert.equal(def.monthlyUrgencyDays, 14);
@@ -90,6 +95,78 @@ test('createPilotConfigStore persists atomically outside repo', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('resolvePlanMonthlyCreditUsd distinguishes detected tiers, name variants and unknown subscriptions', () => {
+  for (const [id, name, amount] of [
+    ['g1-ultra-lite-tier', 'Google AI Ultra', 40],
+    ['g1-ultra-tier', 'Google AI Ultra 5X', 40],
+    ['g1-ultra-tier', 'Google AI Ultra 20x', 100],
+    ['g1-pro-tier', '', 10],
+    ['g1-plus-tier', '', 0],
+    ['standard-tier', '', 0],
+    ['FREE', '', 0],
+    ['', 'Ultra Lite', 40],
+    ['', 'Ultra', 100],
+    ['', 'Google AI PRO', 10],
+    ['', 'Plus', 0],
+    ['', 'Free', 0],
+    ['', 'Professional', null],
+    ['other', 'Other', null],
+  ]) {
+    assert.equal(resolvePlanMonthlyCreditUsd({ id, name, detected: true }), amount, id + ' ' + name);
+  }
+  assert.equal(resolvePlanMonthlyCreditUsd(), null);
+  assert.equal(resolvePlanMonthlyCreditUsd({ id: 'g1-pro-tier', detected: false }), null);
+  assert.equal(resolvePlanMonthlyCreditUsd({ name: 'Ultra' }), null);
+});
+
+test('monthly grants follow upgrades and downgrades without rewriting actual credit balances', () => {
+  const cfg = normalizePilotConfig({
+    monthlyLimitAuto: true, monthlyPoolLimitUsd: 27, monthlyBaselineRemainingUsd: 52,
+    trialBaselineRemainingUsd: 20, trialExpiryDate: '2030-03-01', includeFutureMonthlyInTarget: true,
+  });
+  const now = new Date(2030, 0, 10).getTime();
+  const bq = { monthlyCreditUsedUsd: 4, trialCreditUsedUsd: 3 };
+  for (const [id, rate] of [['g1-pro-tier', 10], ['g1-ultra-lite-tier', 40], ['g1-ultra-tier', 100], ['standard-tier', 0]]) {
+    const plan = normalizeSubscriptionPlan({ id });
+    const credits = computeCreditSummary(cfg, bq, now, { plan });
+    assert.equal(credits.monthlyLimitAuto, true);
+    assert.equal(credits.monthlyLimitSource, 'plan');
+    assert.equal(credits.planMonthlyCreditUsd, rate);
+    assert.equal(credits.monthlyPoolLimitUsd, rate);
+    assert.equal(credits.futureMonthlyUsd, 2 * rate);
+    assert.equal(credits.totalRemainingUsd, 65);
+    const custom = computeCreditSummary({ ...cfg, monthlyLimitAuto: false }, bq, now, { plan });
+    assert.equal(custom.monthlyLimitAuto, false);
+    assert.equal(custom.monthlyLimitSource, 'custom');
+    assert.equal(custom.planMonthlyCreditUsd, rate);
+    assert.equal(custom.monthlyPoolLimitUsd, 27);
+    assert.equal(custom.futureMonthlyUsd, 54);
+    assert.equal(custom.totalRemainingUsd, 65);
+  }
+  const legacy = computeCreditSummary(cfg, bq, now);
+  assert.equal(legacy.monthlyLimitSource, 'config');
+  assert.equal(legacy.monthlyPoolLimitUsd, 27);
+  assert.equal(legacy.planMonthlyCreditUsd, null);
+  for (const plan of [null, DEFAULT_SUBSCRIPTION_PLAN, { detected: true, id: 'unknown' }]) {
+    const unknown = computeCreditSummary(cfg, bq, now, { plan });
+    assert.equal(unknown.monthlyLimitSource, 'unknown');
+    assert.equal(unknown.monthlyPoolLimitUsd, 0);
+    assert.equal(unknown.futureMonthlyUsd, 0);
+    assert.equal(unknown.totalRemainingUsd, 65);
+  }
+});
+
+test('Vertex prompt includes only the trimmed plan label as personal context', () => {
+  const prompt = buildVertexGuidePrompt('  Google AI Ultra 5x  ');
+  assert.equal(prompt.split('\n').length, 3);
+  assert.equal(prompt.match(/「Google AI Ultra 5x」/g).length, 2);
+  assert.equal(buildVertexGuidePrompt('  '), buildVertexGuidePrompt());
+  assert.equal(prompt.replaceAll('Google AI Ultra 5x', 'Google AI 订阅'), buildVertexGuidePrompt());
+  assert.match(prompt, /Vertex AI 与 Gemini Developer API/);
+  assert.match(prompt, /Vertex 模式拦截第三方模型/);
+  assert.doesNotMatch(prompt, /@|[A-Z]:\\|\/Users\/|\.json\b|g1-\w+-tier|\b\d{6,}\b|private_key/i);
 });
 
 test('classifyCreditPool and computeCreditSummary compute burn rates, rollover, and alerts accurately', () => {
@@ -830,6 +907,42 @@ test('normalizeSubscriptionPlan adapts dynamically to Free, Plus, Pro, Ultra, an
   }
 });
 
+test('live host tier supersedes hydrated state and manual refresh and diagnostics each request it once', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'qp-tier-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const statePath = join(dir, 'state.json');
+  writeFileSync(statePath, JSON.stringify({ plan: normalizeSubscriptionPlan({ id: 'g1-pro-tier' }) }));
+  let requests = 0;
+  const backend = createQuotaPilotBackend({
+    statePath, configPath: join(dir, 'config.json'), env: {},
+    byokVault: { readSystemStatus: () => ({ present: false }), getSummary: () => ({ keys: [] }) },
+    codexProbeImpl: async () => ({ available: false }),
+    execFileImpl: (_file, _args, _opts, cb) => cb(null, ''),
+    onForceTierRefresh: async () => {
+      requests++;
+      if (requests > 1) throw new Error('offline');
+      await new Promise(resolve => setImmediate(resolve));
+      backend.observeHostQuota([], false, Date.now(), { id: 'standard-tier' });
+    },
+  });
+  t.after(() => backend.dispose());
+  assert.equal(backend.getState().plan.hydrated, true);
+  assert.equal(backend.getState().credits.monthlyPoolLimitUsd, 10);
+  backend.observeHostQuota([], false, Date.now(), { id: 'g1-ultra-lite-tier' });
+  assert.deepEqual(backend.getState().plan, normalizeSubscriptionPlan({ id: 'g1-ultra-lite-tier' }));
+  assert.equal(backend.readDeckState().state.credits.monthlyPoolLimitUsd, 40);
+  assert.equal(backend.getState().configSummary.monthlyLimitAuto, true);
+  assert.equal(requests, 0);
+  assert.equal((await backend.handleAction({ type: 'refresh' })).ok, true);
+  assert.equal(requests, 1);
+  assert.equal(backend.getState().credits.monthlyPoolLimitUsd, 0);
+  assert.equal((await backend.handleAction({ type: 'diagnostics' })).ok, true);
+  assert.equal(requests, 2);
+  assert.equal((await backend.handleAction({ type: 'refresh' })).ok, true);
+  assert.equal(requests, 3);
+  assert.equal(backend.getState().plan.shortName, 'Free');
+});
+
 test('pollCliQuota disables agy CLI auto-updater and skips idle background polling in Ultra mode when cached', async () => {
   assert.equal(shouldAutoPollCliQuota({ activeMode: 'ultra', hasUltraGroups: true }), false);
   assert.equal(shouldAutoPollCliQuota({ activeMode: 'ultra', hasUltraGroups: false }), true);
@@ -1157,6 +1270,112 @@ test('computeDispatchBalanceAdvice enforces 15/45/75 Antigravity lines, 0% Codex
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('GCP guidance sits below credit pools and shares the prompt across both sidebar panels and the deck', () => {
+  assert.match(QUOTA_PILOT_HTML, /data-pilot="monthlySec"[\s\S]*data-pilot="gcpUnconfiguredSec" hidden/);
+  const collapsed = QUOTA_PILOT_HTML.split('data-pilot="gcpUnconfiguredSec"')[1].split('<details')[0];
+  assert.match(collapsed, /未配置 · 可选/);
+  assert.doesNotMatch(collapsed, /dk-pilot-bar/);
+  assert.match(QUOTA_PILOT_HTML, /<details class="dk-pilot-help" data-pilot="vertexHelp">[\s\S]*data-pilot="copyVertexGuideBtn"[\s\S]*data-pilot="prepaySec"/);
+  assert.match(QUOTA_PILOT_CSS, /\.dk-pilot-pool--unconf\s*\{\s*opacity: .72/);
+  assert.match(QUOTA_PILOT_CSS, /\.dk-pilot-help-copy\s*\{[^}]*color: light-dark\([^}]*border: 1px solid light-dark/);
+  assert.match(QUOTA_PILOT_CSS, /\.dk-pilot-btn\[data-dimmed="true"\]/);
+  assert.match(UI_HTML, /id="qp-box-gcp-unconf"/);
+  assert.match(UI_HTML, /id="qp-cfg-mlimit-auto" type="checkbox" checked/);
+  assert.equal(UI_HTML.match(/<details class="qp-help">/g).length, 2);
+  assert.equal(UI_HTML.match(/class="qp-help-copy"/g).length, 2);
+  assert.match(BYOK_UI_HTML, /btnVertex.dataset.dimmed = String\(!st.configured\)/);
+  for (const source of [buildRuntimeBundle(1).code, UI_HTML]) {
+    assert.ok(source.includes(buildVertexGuidePrompt.toString()));
+    assert.ok(source.includes("document.execCommand('copy')"));
+  }
+});
+
+test('popover replaces both unconfigured pools with optional guidance and respects zero trial after setup', () => {
+  const fields = Object.fromEntries([...QUOTA_PILOT_HTML.matchAll(/data-pilot="([^"]+)"/g)]
+    .map(([, key]) => [key, { dataset: {}, setAttribute() {} }]));
+  const grp = { dataset: {}, querySelector: selector => fields[selector.split('"')[1]] };
+  const root = { querySelector: () => grp };
+  const st = { configured: false, plan: { shortName: 'Pro' }, credits: { planMonthlyCreditUsd: 10, trialPoolLimitUsd: 300 } };
+  renderQuotaPilotUi(root, st);
+  assert.equal(fields.trialSec.hidden, true);
+  assert.equal(fields.monthlySec.hidden, true);
+  assert.equal(fields.gcpUnconfiguredSec.hidden, false);
+  assert.match(fields.gcpUnconfMeta.textContent, /Pro 方案含每月 \+\$10/);
+  assert.match(fields.bqText.textContent, /GCP 未配置/);
+  assert.equal(fields.alertBox.hidden, true);
+  assert.equal(fields.btnVertex.dataset.dimmed, 'true');
+  st.credits.planMonthlyCreditUsd = 0;
+  renderQuotaPilotUi(root, st);
+  assert.doesNotMatch(fields.gcpUnconfMeta.textContent, /每月/);
+  st.configured = true;
+  renderQuotaPilotUi(root, st);
+  assert.equal(fields.gcpUnconfiguredSec.hidden, true);
+  assert.equal(fields.monthlySec.hidden, false);
+  assert.equal(fields.trialSec.hidden, false);
+  assert.equal(fields.btnVertex.dataset.dimmed, 'false');
+  st.credits.trialPoolLimitUsd = 0;
+  st.credits.trialRemainingUsd = 0;
+  renderQuotaPilotUi(root, st);
+  assert.equal(fields.trialSec.hidden, true);
+});
+
+test('sidebar sync preserves manual edits and both guide buttons copy only the current plan, including fallback', async () => {
+  const element = () => ({
+    dataset: {}, addEventListener(type, handler) { this[type] = handler; }, focus() {},
+  });
+  const fields = Object.fromEntries([...UI_HTML.matchAll(/id="(qp-[^"]+)"/g)].map(([, key]) => [key, element()]));
+  const buttons = [element(), element()];
+  const copied = [];
+  let area;
+  const document = {
+    getElementById: id => fields[id],
+    querySelectorAll: selector => selector === '.qp-help-copy' ? buttons : [],
+    createElement: () => ({ style: {}, select() {}, remove() { area = null; } }),
+    body: { appendChild(el) { area = el; } },
+    execCommand(cmd) { assert.equal(cmd, 'copy'); copied.push(area.value); return true; },
+  };
+  const clipboard = { writeText: async text => copied.push(text) };
+  const window = {};
+  let restore;
+  const init = new Function('document', 'window', 'navigator', 'setTimeout', QUOTA_PILOT_SIDEBAR_SCRIPT);
+  init(document, window, { clipboard }, (fn, delay) => { assert.equal(delay, 2500); restore = fn; });
+  const auto = fields['qp-cfg-mlimit-auto'];
+  const limit = fields['qp-cfg-mlimit'];
+  const sync = (name, rate, configured = false) => window.__agyQuotaPilotSync({
+    plan: { name, id: 'ignored', shortName: name }, credits: { planMonthlyCreditUsd: rate }, configured,
+  }, normalizePilotConfig({ monthlyPoolLimitUsd: 23, projectId: 'ignored' }));
+  sync('Pro', 10);
+  assert.equal(limit.disabled, true);
+  assert.equal(limit.value, 10);
+  assert.equal(fields['qp-box-gcp-unconf'].hidden, false);
+  assert.equal(fields['qp-box-monthly'].hidden, true);
+  assert.equal(fields['qp-box-trial'].hidden, true);
+  assert.equal(fields['qp-btn-vertex'].dataset.dimmed, 'true');
+  await buttons[0].click();
+  assert.equal(buttons[0].textContent, '已复制，粘贴到对话框发给 AI 即可');
+  restore();
+  assert.equal(buttons[0].textContent, '复制 AI 引导提示词');
+  auto.checked = false;
+  auto.change();
+  assert.equal(limit.disabled, false);
+  assert.equal(limit.value, 23);
+  limit.value = '32';
+  sync('Ultra 5x', 40, true);
+  assert.equal(limit.value, '32');
+  assert.equal(fields['qp-box-gcp-unconf'].hidden, true);
+  assert.equal(fields['qp-box-monthly'].hidden, false);
+  assert.equal(fields['qp-box-trial'].hidden, false);
+  auto.checked = true;
+  auto.change();
+  assert.equal(limit.value, 40);
+  sync('Free', 0);
+  assert.equal(limit.value, 0);
+  clipboard.writeText = async () => { throw new Error('denied'); };
+  await buttons[1].click();
+  assert.deepEqual(copied, [buildVertexGuidePrompt('Pro'), buildVertexGuidePrompt('Free')]);
+  assert.equal(area, null);
 });
 
 test('QUOTA_PILOT_CSS uses adaptive light-dark high-contrast alert/status/toggle colors', () => {

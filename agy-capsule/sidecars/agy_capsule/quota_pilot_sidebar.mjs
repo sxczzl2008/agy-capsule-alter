@@ -1,6 +1,8 @@
 // Sidebar card + settings section for Quota Burn Pilot (mounted in sidebar_ui.mjs with minimal diff).
+import { VERTEX_GUIDE_SCRIPT, vertexHelpCss, vertexHelpHtml } from './quota_pilot_ui.mjs';
 
 export const QUOTA_PILOT_SIDEBAR_CSS = `
+    ${vertexHelpCss('qp')}
     .qp-card { grid-column: 1 / -1; margin-top: 8px; padding: 10px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--border, rgba(142,142,147,0.28)) 85%, transparent); background: color-mix(in srgb, var(--foreground, #ebebeb) 3%, transparent); font-variant-numeric: tabular-nums; }
     .qp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
     .qp-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
@@ -14,6 +16,9 @@ export const QUOTA_PILOT_SIDEBAR_CSS = `
     .qp-box[data-route="vertex"]::before { background: #0d9488; }
     .qp-box[data-route="byok"]::before { background: #d97706; }
     .qp-box[data-route="codex"]::before { background: #8b5cf6; }
+    .qp-box[data-route="muted"] { opacity: .72; }
+    .qp-box[data-route="muted"]::before { background: color-mix(in srgb, currentColor 24%, transparent); }
+    .qp-tag[data-route="muted"] { background: color-mix(in srgb, currentColor 9%, transparent); color: inherit; opacity: .75; }
     .qp-box[data-route="ultra"][data-emergency="true"] { background: rgba(239, 68, 68, 0.11); border-color: rgba(239, 68, 68, 0.34); }
     .qp-box[data-route="ultra"][data-emergency="true"]::before { background: #ef4444; }
     .qp-box-k { display: flex; align-items: center; justify-content: space-between; gap: 5px; font-size: 11px; color: var(--muted-foreground, #8e8e93); margin-bottom: 3px; }
@@ -37,6 +42,7 @@ export const QUOTA_PILOT_SIDEBAR_CSS = `
     .qp-btn[data-target="vertex"] { background: #0d9488; }
     .qp-btn[data-target="byok"] { background: #d97706; }
     .qp-btn:disabled { opacity: .45; cursor: default; }
+    .qp-btn[data-dimmed="true"] { opacity: .55; }
     .qp-btn-sub { border: 1px solid color-mix(in srgb, var(--border, rgba(142,142,147,0.34)) 90%, transparent); border-radius: 6px; padding: 4px 9px; font: inherit; font-size: 11.5px; cursor: pointer; background: transparent; color: var(--foreground, #ebebeb); }
     .qp-btn-sub:hover { background: color-mix(in srgb, var(--foreground, #ebebeb) 8%, transparent); }
     .qp-msg { margin-top: 6px; font-size: 11.5px; color: var(--muted-foreground, #8e8e93); white-space: pre-wrap; word-break: break-word; }
@@ -74,15 +80,19 @@ export const QUOTA_PILOT_SIDEBAR_STATS_HTML = `
             <div class="qp-box-v" id="qp-v-codex">--</div>
             <div class="qp-box-s" id="qp-s-codex">等待探测</div>
           </div>
-          <div class="qp-box" data-route="vertex" id="qp-box-trial">
+          <div class="qp-box" data-route="vertex" id="qp-box-trial" hidden>
             <div class="qp-box-k"><span>试用赠金池</span><span class="qp-tag" data-route="vertex">仅 Vertex · 优先燃尽</span></div>
             <div class="qp-box-v" id="qp-v-trial">--</div>
             <div class="qp-box-s" id="qp-s-trial">--</div>
           </div>
-          <div class="qp-box" data-route="monthly">
+          <div class="qp-box" data-route="monthly" id="qp-box-monthly" hidden>
             <div class="qp-box-k"><span>开发者月度滚存池</span><span class="qp-tag" data-route="monthly">Vertex / API</span></div>
             <div class="qp-box-v" id="qp-v-monthly">--</div>
             <div class="qp-box-s" id="qp-s-monthly">--</div>
+          </div>
+          <div class="qp-box" data-route="muted" id="qp-box-gcp-unconf" hidden>
+            <div class="qp-box-k"><span>GCP 赠金</span><span class="qp-tag" data-route="muted">未配置 · 可选</span></div>
+            <div class="qp-box-s" id="qp-s-gcp-unconf"></div>
           </div>
           <div class="qp-box" data-route="byok">
             <div class="qp-box-k"><span>自有预付余额 (Mode A)</span><span class="qp-tag" data-route="byok">Gemini API</span></div>
@@ -100,6 +110,7 @@ export const QUOTA_PILOT_SIDEBAR_STATS_HTML = `
           <button type="button" class="qp-btn-sub" id="qp-btn-cancel" hidden>取消倒计时</button>
           <span class="qp-box-s" id="qp-s-bq" style="margin-left:auto">BigQuery: --</span>
         </div>
+        ${vertexHelpHtml('qp')}
         <div class="qp-msg" id="qp-stats-msg"></div>
       </section>
 `;
@@ -112,7 +123,13 @@ export const QUOTA_PILOT_SIDEBAR_SETTINGS_HTML = `
         <div class="qp-field"><label for="qp-cfg-billing">GCP 结算账号 ID（可选备注）</label><input id="qp-cfg-billing" type="text" placeholder="例如 01XXXX-XXXXXX-XXXXXX" /></div>
         <div class="qp-field"><label for="qp-cfg-dataset">BigQuery 账单数据集</label><input id="qp-cfg-dataset" type="text" placeholder="billing_export" /></div>
         <div class="qp-field"><label for="qp-cfg-sa">服务账号 JSON 本机路径</label><input id="qp-cfg-sa" type="text" placeholder="C:\\Users\\...\\.gcp\\sa.json" /></div>
-        <div class="qp-field"><label for="qp-cfg-mlimit">月度赠金单笔额度 ($/月)</label><input id="qp-cfg-mlimit" type="number" step="1" min="0" /></div>
+      </div>
+      ${vertexHelpHtml('qp')}
+      <div class="qp-checks">
+        <label><input id="qp-cfg-mlimit-auto" type="checkbox" checked /> 按订阅档位自动适配月度赠金额度</label>
+      </div>
+      <div class="qp-form">
+        <div class="qp-field"><label for="qp-cfg-mlimit">月度赠金单笔额度 ($/月)</label><input id="qp-cfg-mlimit" type="number" step="1" min="0" disabled /></div>
         <div class="qp-field"><label for="qp-cfg-mrem">月度滚存池期初剩余 ($)</label><input id="qp-cfg-mrem" type="number" step="0.01" min="0" /></div>
         <div class="qp-field"><label for="qp-cfg-mdate">基线记录日期</label><input id="qp-cfg-mdate" type="date" /></div>
         <div class="qp-field"><label for="qp-cfg-tlimit">试用赠金总额度 ($，无则填 0)</label><input id="qp-cfg-tlimit" type="number" step="1" min="0" /></div>
@@ -144,14 +161,43 @@ export const QUOTA_PILOT_SIDEBAR_SETTINGS_HTML = `
 
 export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
     (function initQuotaPilotSidebar() {
+      ${VERTEX_GUIDE_SCRIPT}
       const $ = (id) => document.getElementById(id);
       const fmtUsd = (n) => '$' + (Number(n) || 0).toFixed(2);
       let latestState = null;
       let cfgLoaded = false;
+      let manualLimit = '';
+      const autoLimit = $('qp-cfg-mlimit-auto');
+      const limitInput = $('qp-cfg-mlimit');
+
+      for (const button of document.querySelectorAll('.qp-help-copy')) {
+        button.addEventListener('click', () => {
+          const plan = latestState?.plan;
+          return copyVertexGuide(button, plan?.name || plan?.shortName || '');
+        });
+      }
+
+      function syncMonthlyLimit() {
+        limitInput.disabled = autoLimit.checked;
+        if (!autoLimit.checked) return;
+        const rate = latestState?.credits?.planMonthlyCreditUsd;
+        limitInput.value = rate ?? '';
+        limitInput.placeholder = rate == null ? '未识别订阅档位' : '';
+      }
+
+      autoLimit.addEventListener('change', () => {
+        if (autoLimit.checked) manualLimit = limitInput.value;
+        else {
+          limitInput.value = manualLimit;
+          limitInput.placeholder = '';
+        }
+        syncMonthlyLimit();
+      });
 
       function renderState(st) {
         if (!st) return;
         latestState = st;
+        syncMonthlyLimit();
         const mode = st.activeMode === 'vertex' ? 'vertex' : st.activeMode === 'byok' ? 'byok' : 'ultra';
         const planName = String(st.plan?.name || 'Google 订阅方案');
         const planShort = String(st.plan?.shortName || '订阅');
@@ -229,7 +275,14 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
         }
 
         const c = st.credits || {};
-        if ($('qp-box-trial')) $('qp-box-trial').hidden = c.trialPoolLimitUsd === 0 && c.trialRemainingUsd <= 0;
+        $('qp-box-trial').hidden = !st.configured || (c.trialPoolLimitUsd === 0 && c.trialRemainingUsd <= 0);
+        $('qp-box-monthly').hidden = !st.configured;
+        $('qp-box-gcp-unconf').hidden = Boolean(st.configured);
+        if (!st.configured) {
+          $('qp-s-gcp-unconf').textContent = typeof c.planMonthlyCreditUsd === 'number' && c.planMonthlyCreditUsd > 0
+            ? '当前 ' + planShort + ' 方案含每月 +' + fmtUsd(c.planMonthlyCreditUsd) + ' 开发者赠金，如需启用请前往下方「设置」配置。'
+            : '如需通过 GCP 试用/开发者赠金扩展额度，可前往下方「设置」按需配置。';
+        }
         if ($('qp-v-trial')) $('qp-v-trial').textContent = fmtUsd(c.trialRemainingUsd) + ' / ' + fmtUsd(c.trialPoolLimitUsd);
         if ($('qp-s-trial')) {
           const extra = st.configSummary?.includeFutureMonthlyInTarget && c.futureMonthlyUsd > 0
@@ -286,6 +339,7 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
           btnUltra.textContent = mode === 'ultra' ? ('✓ L1 ' + planShort) : ('切 ' + planShort);
         }
         if (btnVertex) {
+          btnVertex.dataset.dimmed = String(!st.configured);
           btnVertex.disabled = switching || mode === 'vertex' || !st.configured || !st.credentialsExist || Boolean(c.cashAlert);
           btnVertex.textContent = mode === 'vertex' ? '✓ L2 Vertex' : '切 Vertex 赠金';
         }
@@ -333,7 +387,10 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
         setVal('qp-cfg-billing', cfg.billingAccountId);
         setVal('qp-cfg-dataset', cfg.datasetId);
         setVal('qp-cfg-sa', cfg.credentialsPath);
-        setVal('qp-cfg-mlimit', cfg.monthlyPoolLimitUsd);
+        manualLimit = cfg.monthlyPoolLimitUsd;
+        setChk('qp-cfg-mlimit-auto', cfg.monthlyLimitAuto !== false);
+        setVal('qp-cfg-mlimit', manualLimit);
+        syncMonthlyLimit();
         setVal('qp-cfg-mrem', cfg.monthlyBaselineRemainingUsd);
         setVal('qp-cfg-mdate', cfg.monthlyBaselineDate);
         setVal('qp-cfg-tlimit', cfg.trialPoolLimitUsd);
@@ -362,7 +419,8 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
           billingAccountId: val('qp-cfg-billing'),
           datasetId: val('qp-cfg-dataset'),
           credentialsPath: val('qp-cfg-sa'),
-          monthlyPoolLimitUsd: Number(val('qp-cfg-mlimit')),
+          monthlyLimitAuto: autoLimit.checked,
+          monthlyPoolLimitUsd: Number(autoLimit.checked ? manualLimit : limitInput.value),
           monthlyBaselineRemainingUsd: Number(val('qp-cfg-mrem')),
           monthlyBaselineDate: val('qp-cfg-mdate'),
           trialPoolLimitUsd: Number(val('qp-cfg-tlimit')),

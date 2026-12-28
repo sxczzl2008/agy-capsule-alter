@@ -276,7 +276,7 @@ test('server records quota history incrementally only when enabled and exposes P
   await inspectConversation();
   assert.equal(quotaCalls, 1);
   // agy-capsule-alter probes GetUserStatus once on startup for dynamic subscription-tier detection
-  // and caches the hashed account identity at the same time (never calling GetUserStatus a second time).
+  // and caches the hashed account identity at the same time.
   assert.equal(userStatusCalls, 1);
   assert.equal(existsSync(historyFile), false, 'disabled feature writes nothing');
 
@@ -291,7 +291,7 @@ test('server records quota history incrementally only when enabled and exposes P
   groups = makeGroups(0.54, 0.78);
   await inspectConversation();
   assert.equal(quotaCalls, 2);
-  assert.equal(userStatusCalls, 1, 'probes user status at most once when enabled');
+  assert.equal(userStatusCalls, 1, 'reuses the cached tier within six hours');
   assert.equal(existsSync(historyFile), true);
   const res = historyRoute({});
   assert.equal(res.enabled, true);
@@ -337,6 +337,14 @@ test('server records quota history incrementally only when enabled and exposes P
   assert.equal(failedClear.cleared, false);
   assert.equal(failedClear.error, 'clear_failed');
   assert.equal(failedClear.pools.find(p => p.id === 'Gemini Models').windows['5h'].last.pct, 400);
+
+  settingsRoute({ showQuotaHistory: false });
+  now = BASE_MS + 6 * 60 * 60 * 1000;
+  await inspectConversation();
+  assert.equal(userStatusCalls, 2, 'refreshes the subscription tier at exactly six hours');
+  now += 180_000;
+  await inspectConversation();
+  assert.equal(userStatusCalls, 2, 'a successful tier lookup restarts the six-hour TTL');
 });
 
 for (const keepOther of [false, true]) {

@@ -135,7 +135,29 @@ export function classifyCreditPool(creditName = '', creditType = '') {
   return 'other';
 }
 
-export function computeCreditSummary(config, bqObs = null, nowTs = Date.now()) {
+export function resolvePlanMonthlyCreditUsd(plan = null) {
+  if (!plan || plan.detected !== true) return null;
+  const id = String(plan.id || '').toLowerCase();
+  const name = String(plan.name || '').toLowerCase();
+  const hay = `${id} ${name}`;
+  if (id.includes('ultra') || /\bultra\b/.test(name)) {
+    return id.includes('lite') || /\b(lite|5x)\b/.test(hay) ? 40 : 100;
+  }
+  if (id.includes('pro') || /\bpro\b/.test(name)) return 10;
+  if (id.includes('plus') || /\bplus\b/.test(name)) return 0;
+  if (id.includes('free') || id.includes('standard') || /\bfree\b/.test(name)) return 0;
+  return null;
+}
+
+export function computeCreditSummary(config, bqObs = null, nowTs = Date.now(), { plan } = {}) {
+  const monthlyLimitAuto = config.monthlyLimitAuto !== false;
+  const hasPlanArg = plan !== undefined;
+  const planMonthlyCreditUsd = hasPlanArg ? resolvePlanMonthlyCreditUsd(plan) : null;
+  const monthlyLimitSource = !monthlyLimitAuto ? 'custom' : !hasPlanArg ? 'config'
+    : planMonthlyCreditUsd !== null ? 'plan' : 'unknown';
+  const monthlyPoolLimitUsd = monthlyLimitAuto && hasPlanArg
+    ? (planMonthlyCreditUsd ?? 0) : config.monthlyPoolLimitUsd;
+
   const todayMs = parseDateUtcMs(formatLocalYmd(nowTs));
   const monthlyAnchor = config.monthlyBaselineRemainingUsd;
   const monthlyUsedBq = Math.max(0, Number(bqObs?.monthlyCreditUsedUsd || 0));
@@ -158,7 +180,7 @@ export function computeCreditSummary(config, bqObs = null, nowTs = Date.now()) {
   const trialUrgencyDays = Number(config.trialUrgencyDays || 14);
   const trialUrgencyWarning = trialDaysLeft !== null && trialDaysLeft <= trialUrgencyDays && trialRemainingUsd > Number(config.safetyFloorUsd || 0);
   const futureMonthlyUsd = config.includeFutureMonthlyInTarget && trialDaysLeft !== null
-    ? round2(countFutureMonthsBefore(trialExpiryDate, nowTs) * config.monthlyPoolLimitUsd) : 0;
+    ? round2(countFutureMonthsBefore(trialExpiryDate, nowTs) * monthlyPoolLimitUsd) : 0;
   const combinedDailyTargetUsd = config.includeFutureMonthlyInTarget && trialDaysLeft !== null
     ? round2((monthlyRemainingUsd + trialRemainingUsd + futureMonthlyUsd) / trialDaysLeft) : trialDailyTargetUsd;
 
@@ -175,7 +197,10 @@ export function computeCreditSummary(config, bqObs = null, nowTs = Date.now()) {
   const belowSafetyFloor = totalRemainingUsd <= Number(config.safetyFloorUsd || 0);
 
   return {
-    monthlyPoolLimitUsd: config.monthlyPoolLimitUsd,
+    monthlyPoolLimitUsd,
+    planMonthlyCreditUsd,
+    monthlyLimitAuto,
+    monthlyLimitSource,
     monthlyRemainingUsd,
     monthlyUsedBqUsd: round2(monthlyUsedBq),
     monthlyDaysLeft: null,

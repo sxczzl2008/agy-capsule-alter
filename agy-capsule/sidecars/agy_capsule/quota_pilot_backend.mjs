@@ -168,6 +168,7 @@ export function createQuotaPilotBackend({
   bootSystemByok = null,
   env = process.env,
   onChange = () => {},
+  onForceTierRefresh = null,
   fetchImpl = fetch,
   execFileImpl = execFile,
   notifyImpl = sendWindowsNotification,
@@ -240,6 +241,7 @@ export function createQuotaPilotBackend({
       name: String(prevState.plan.name || prevState.plan.shortName),
       shortName: String(prevState.plan.shortName),
       detected: true,
+      hydrated: true,
     };
   }
   if (Array.isArray(prevState?.ultra?.groups) && prevState.ultra.groups.length) {
@@ -349,7 +351,7 @@ export function createQuotaPilotBackend({
     const ultra = summarizeUltra(ultraGroups, ultraObservedAt, ultraSource);
     const codex = getCodexView();
     const balanceAdvice = computeDispatchBalanceAdvice(ultra, codex, ts);
-    const credits = computeCreditSummary(config, bqObs, ts);
+    const credits = computeCreditSummary(config, bqObs, ts, { plan: subscriptionPlan });
     const prepay = computePrepaySummary(config, credits, bqObs, prepayRealtimeLedger, { activeMode, nowTs: ts });
     const configured = Boolean(config.projectId && config.credentialsPath);
     const credentialsExist = Boolean(config.credentialsPath && existsSync(config.credentialsPath));
@@ -381,6 +383,7 @@ export function createQuotaPilotBackend({
         includeFutureMonthlyInTarget: config.includeFutureMonthlyInTarget,
         trialUrgencyDays: config.trialUrgencyDays,
         monthlyUrgencyDays: config.monthlyUrgencyDays,
+        monthlyLimitAuto: config.monthlyLimitAuto,
         monthlyRolloverMonths: config.monthlyRolloverMonths,
         autoFallbackToByok: config.autoFallbackToByok,
         prepayEnabled: config.prepayEnabled,
@@ -674,7 +677,7 @@ export function createQuotaPilotBackend({
         persistAndNotifyUi();
         return { ok: false, error: switchState.message };
       }
-      const credits = computeCreditSummary(config, bqObs, now());
+      const credits = computeCreditSummary(config, bqObs, now(), { plan: subscriptionPlan });
       if (credits.cashAlert) {
         switchState = { status: 'error', targetMode, targetKeyId: '', targetKeyLabel: '', remainingSec: 0, message: '检测到非赠金现金支出，已中止切入 Vertex' };
         persistAndNotifyUi();
@@ -782,6 +785,15 @@ export function createQuotaPilotBackend({
     return { ok: true };
   }
 
+  async function forceTierRefresh() {
+    if (typeof onForceTierRefresh !== 'function') return;
+    try {
+      await onForceTierRefresh();
+    } catch {
+      // Retain the last known subscription while the host language server is offline.
+    }
+  }
+
   async function runDiagnostics() {
     const config = configStore.read();
     const appExe = resolveAntigravityExe();
@@ -799,6 +811,7 @@ export function createQuotaPilotBackend({
       pollCliQuota(),
       pollCodexQuota({ forceProbe: true }),
       refreshBigQuery(),
+      forceTierRefresh(),
     ]);
     lastDiagnostics = {
       checkedAt: now(),
@@ -836,6 +849,7 @@ export function createQuotaPilotBackend({
           pollCliQuota(),
           pollCodexQuota({ forceProbe: true }),
           refreshBigQuery(),
+          forceTierRefresh(),
         ]);
         persistAndNotifyUi();
         return { ok: true, cliOk, codexOk, bqStatus: bq?.status || 'unknown' };
