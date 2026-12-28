@@ -1272,24 +1272,25 @@ test('computeDispatchBalanceAdvice enforces 15/45/75 Antigravity lines, 0% Codex
   }
 });
 
-test('GCP guidance sits below credit pools and shares the prompt across both sidebar panels and the deck', () => {
+test('GCP guidance stays strictly in sidebar settings to preserve compact footer popover space', () => {
   assert.match(QUOTA_PILOT_HTML, /data-pilot="monthlySec"[\s\S]*data-pilot="gcpUnconfiguredSec" hidden/);
-  const collapsed = QUOTA_PILOT_HTML.split('data-pilot="gcpUnconfiguredSec"')[1].split('<details')[0];
+  const collapsed = QUOTA_PILOT_HTML.split('data-pilot="gcpUnconfiguredSec"')[1].split('data-pilot="prepaySec"')[0];
   assert.match(collapsed, /未配置 · 可选/);
   assert.doesNotMatch(collapsed, /dk-pilot-bar/);
-  assert.match(QUOTA_PILOT_HTML, /<details class="dk-pilot-help" data-pilot="vertexHelp">[\s\S]*data-pilot="copyVertexGuideBtn"[\s\S]*data-pilot="prepaySec"/);
+  assert.doesNotMatch(QUOTA_PILOT_HTML, /dk-pilot-help|copyVertexGuideBtn|vertexHelp/);
+  assert.doesNotMatch(QUOTA_PILOT_CSS, /dk-pilot-help/);
   assert.match(QUOTA_PILOT_CSS, /\.dk-pilot-pool--unconf\s*\{\s*opacity: .72/);
-  assert.match(QUOTA_PILOT_CSS, /\.dk-pilot-help-copy\s*\{[^}]*color: light-dark\([^}]*border: 1px solid light-dark/);
   assert.match(QUOTA_PILOT_CSS, /\.dk-pilot-btn\[data-dimmed="true"\]/);
   assert.match(UI_HTML, /id="qp-box-gcp-unconf"/);
   assert.match(UI_HTML, /id="qp-cfg-mlimit-auto" type="checkbox" checked/);
-  assert.equal(UI_HTML.match(/<details class="qp-help">/g).length, 2);
-  assert.equal(UI_HTML.match(/class="qp-help-copy"/g).length, 2);
+  assert.equal(UI_HTML.match(/<details class="qp-help">/g).length, 1);
+  assert.equal(UI_HTML.match(/class="qp-help-copy"/g).length, 1);
+  assert.match(UI_HTML, /id="qp-cfg-sa"[\s\S]*<details class="qp-help">[\s\S]*id="qp-cfg-mlimit-auto"/);
+  assert.match(UI_HTML, /\.qp-help-copy\s*\{[^}]*color: light-dark\([^}]*border: 1px solid light-dark/);
   assert.match(BYOK_UI_HTML, /btnVertex.dataset.dimmed = String\(!st.configured\)/);
-  for (const source of [buildRuntimeBundle(1).code, UI_HTML]) {
-    assert.ok(source.includes(buildVertexGuidePrompt.toString()));
-    assert.ok(source.includes("document.execCommand('copy')"));
-  }
+  assert.ok(UI_HTML.includes(buildVertexGuidePrompt.toString()));
+  assert.ok(UI_HTML.includes("document.execCommand('copy')"));
+  assert.equal(buildRuntimeBundle(1).code.includes('copyVertexGuideBtn'), false);
 });
 
 test('popover replaces both unconfigured pools with optional guidance and respects zero trial after setup', () => {
@@ -1321,12 +1322,12 @@ test('popover replaces both unconfigured pools with optional guidance and respec
   assert.equal(fields.trialSec.hidden, true);
 });
 
-test('sidebar sync preserves manual edits and both guide buttons copy only the current plan, including fallback', async () => {
+test('sidebar sync preserves manual edits and settings guide button copies only the current plan, including fallback', async () => {
   const element = () => ({
     dataset: {}, addEventListener(type, handler) { this[type] = handler; }, focus() {},
   });
   const fields = Object.fromEntries([...UI_HTML.matchAll(/id="(qp-[^"]+)"/g)].map(([, key]) => [key, element()]));
-  const buttons = [element(), element()];
+  const buttons = [element()];
   const copied = [];
   let area;
   const document = {
@@ -1373,7 +1374,7 @@ test('sidebar sync preserves manual edits and both guide buttons copy only the c
   sync('Free', 0);
   assert.equal(limit.value, 0);
   clipboard.writeText = async () => { throw new Error('denied'); };
-  await buttons[1].click();
+  await buttons[0].click();
   assert.deepEqual(copied, [buildVertexGuidePrompt('Pro'), buildVertexGuidePrompt('Free')]);
   assert.equal(area, null);
 });

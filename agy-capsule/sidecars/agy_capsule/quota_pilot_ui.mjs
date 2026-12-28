@@ -55,7 +55,6 @@ async function copyVertexGuide(button, planName) {
 export const VERTEX_GUIDE_SCRIPT = `${buildVertexGuidePrompt}\n${copyVertexGuide}`;
 
 export const QUOTA_PILOT_CSS = `
-  ${vertexHelpCss('dk-pilot')}
   .dk-pill-pilot { gap: 4px; font-weight: 500; }
   .dk-grp[data-el="grpPilot"][data-pilot-mode="ultra"] .dk-pill-pilot {
     color: #2563eb;
@@ -221,7 +220,6 @@ export const QUOTA_PILOT_HTML = `
               <div class="dk-pilot-row"><span class="dk-pilot-name"><span>GCP 赠金</span><span class="dk-pilot-tag" data-route="muted">未配置 · 可选</span></span></div>
               <div class="dk-pilot-muted" data-pilot="gcpUnconfMeta"></div>
             </div>
-            ${vertexHelpHtml('dk-pilot')}
             <div class="dk-pilot-pool" data-pilot="prepaySec" data-route="byok" data-usable="false" hidden>
               <div class="dk-pilot-row"><span class="dk-pilot-name"><span>自有预付余额</span><span class="dk-pilot-tag" data-route="byok">Gemini API</span></span><b data-pilot="prepayText">--</b></div>
               <div class="dk-pilot-bar" data-pool="prepay" data-pilot="prepayBar"><i style="width:0%"></i></div>
@@ -256,11 +254,6 @@ export function bindQuotaPilotUi(root) {
   const grp = root?.querySelector?.('[data-el="grpPilot"]');
   if (!grp) return;
   const get = (k) => grp.querySelector(`[data-pilot="${k}"]`);
-  get('copyVertexGuideBtn')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const plan = root._pilotLatest?.plan;
-    return copyVertexGuide(e.currentTarget, plan?.name || plan?.shortName || '');
-  });
   get('refreshBtn')?.addEventListener('click', (e) => {
     e.stopPropagation();
     window.__agyCapsulePilotAction?.({ type: 'refresh' });

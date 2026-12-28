@@ -110,7 +110,6 @@ export const QUOTA_PILOT_SIDEBAR_STATS_HTML = `
           <button type="button" class="qp-btn-sub" id="qp-btn-cancel" hidden>取消倒计时</button>
           <span class="qp-box-s" id="qp-s-bq" style="margin-left:auto">BigQuery: --</span>
         </div>
-        ${vertexHelpHtml('qp')}
         <div class="qp-msg" id="qp-stats-msg"></div>
       </section>
 `;
