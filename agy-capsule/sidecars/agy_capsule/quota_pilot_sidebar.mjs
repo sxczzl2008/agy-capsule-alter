@@ -238,11 +238,12 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
             ? '距 ' + c.trialExpiryDate + ' 剩 ' + c.trialDaysLeft + ' 天 · 建议日均 ' + fmtUsd(c.trialDailyTargetUsd) + extra
             : '未设到期日 · 可在设置中填入';
         }
-        if ($('qp-v-monthly')) $('qp-v-monthly').textContent = fmtUsd(c.monthlyRemainingUsd) + ' / ' + fmtUsd(c.monthlyPoolLimitUsd);
+        if ($('qp-v-monthly')) $('qp-v-monthly').textContent = fmtUsd(c.monthlyRemainingUsd);
         if ($('qp-s-monthly')) {
-          $('qp-s-monthly').textContent = (c.monthlyRolloverMonths || 12) + '个月滚动有效 · ' + (c.monthlyExpiryDaysLeft != null
+          const mGrant = Number(c.monthlyPoolLimitUsd) > 0 ? '每月 +' + fmtUsd(c.monthlyPoolLimitUsd) + ' · ' : '';
+          $('qp-s-monthly').textContent = mGrant + (c.monthlyRolloverMonths || 12) + '个月滚动 · ' + (c.monthlyExpiryDaysLeft != null
             ? '最早批次剩 ' + c.monthlyExpiryDaysLeft + ' 天（' + c.monthlyGrantExpiryDate + '）'
-            : '跨通道备用（可在设置填到期日）');
+            : '跨通道备用（可设到期日）');
         }
         const p = st.prepay || {};
         if ($('qp-v-prepay')) {

@@ -39,7 +39,7 @@ export const QUOTA_PILOT_CSS = `
   .dk-pilot-cdx[data-cdx-tone="danger"] { color: #ef4444; }
   .dk-pilot-cdx[hidden] { display: none; }
   #deck-metrics-strip.dk-hide-pilot-detail .dk-pilot-detail { display: none; }
-  .dk-pilot-pop { color-scheme: dark; width: 304px; max-width: min(328px, var(--dk-pop-max-width, 328px)); max-height: min(76vh, 580px); overflow-y: auto; font-variant-numeric: tabular-nums; }
+  .dk-pilot-pop { width: 304px; max-width: min(328px, var(--dk-pop-max-width, 328px)); max-height: min(76vh, 580px); overflow-y: auto; font-variant-numeric: tabular-nums; }
   :host-context(.light) #deck-metrics-strip:not([data-panel-contrast="dark"]) .dk-pilot-pop,
   #deck-metrics-strip[data-panel-contrast="light"] .dk-pilot-pop { color-scheme: light; }
   :host-context(.dark) #deck-metrics-strip:not([data-panel-contrast="light"]) .dk-pilot-pop,
@@ -455,14 +455,15 @@ export function renderQuotaPilotUi(root, state, isChild) {
 
   const mLimit = Number(credits.monthlyPoolLimitUsd) || 0;
   const mRem = Number(credits.monthlyRemainingUsd) || 0;
-  const mPct = Math.max(0, Math.min(100, Math.round((mRem / (mLimit || mRem || 1)) * 100)));
-  setTxt(get('monthlyText'), `${fmtUsd(mRem)} / ${fmtUsd(mLimit)}`);
+  const mPct = mRem <= 0 ? 0 : Math.max(4, Math.min(100, Math.round((mRem / (mLimit > 0 ? mLimit : mRem)) * 100)));
+  setTxt(get('monthlyText'), fmtUsd(mRem));
   const mBar = get('monthlyBar');
   if (mBar?.firstElementChild) mBar.firstElementChild.style.width = `${mPct}%`;
   const rollover = credits.monthlyRolloverMonths || cfg.monthlyRolloverMonths || 12;
+  const mGrant = mLimit > 0 ? `每月 +${fmtUsd(mLimit)} · ` : '';
   const monthlyMeta = credits.monthlyExpiryDaysLeft != null
-    ? `最早批次剩 ${credits.monthlyExpiryDaysLeft} 天（${credits.monthlyGrantExpiryDate}）` : '跨通道备用（可在设置填到期日）';
-  setTxt(get('monthlyMeta'), `${rollover}个月滚动有效 · ${monthlyMeta}`);
+    ? `最早批次剩 ${credits.monthlyExpiryDaysLeft} 天（${credits.monthlyGrantExpiryDate}）` : '跨通道备用（可设到期日）';
+  setTxt(get('monthlyMeta'), `${mGrant}${rollover}个月滚动 · ${monthlyMeta}`);
 
   const tLimit = Number(credits.trialPoolLimitUsd) || 0;
   const tRem = Number(credits.trialRemainingUsd) || 0;

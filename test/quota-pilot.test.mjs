@@ -1165,5 +1165,6 @@ test('QUOTA_PILOT_CSS uses adaptive light-dark high-contrast alert/status/toggle
   assert.match(QUOTA_PILOT_CSS, /\.dk-pilot-status\s*\{[^}]*color:\s*light-dark\(#1d4ed8,\s*#93c5fd\)/);
   assert.match(QUOTA_PILOT_CSS, /\.dk-pilot-status\[data-err="true"\][^}]*color:\s*light-dark\(#b91c1c,\s*#fca5a5\)/);
   assert.match(QUOTA_PILOT_CSS, /\.dk-pilot-toggle\[data-active="true"\][^}]*color:\s*light-dark\(#0f766e,\s*#2dd4bf\)/);
+  assert.doesNotMatch(QUOTA_PILOT_CSS, /(?:^|\n)\s*\.dk-pilot-pop\s*\{[^}]*color-scheme:\s*dark/i);
   assert.doesNotMatch(QUOTA_PILOT_CSS, /color:\s*#(fde047|fca5a5|93c5fd|2dd4bf)\s*;/i);
 });
