@@ -39,11 +39,12 @@ export const QUOTA_PILOT_CSS = `
   .dk-pilot-cdx[data-cdx-tone="danger"] { color: #ef4444; }
   .dk-pilot-cdx[hidden] { display: none; }
   #deck-metrics-strip.dk-hide-pilot-detail .dk-pilot-detail { display: none; }
-  .dk-pilot-pop { width: 304px; max-width: min(328px, var(--dk-pop-max-width, 328px)); max-height: min(76vh, 580px); overflow-y: auto; font-variant-numeric: tabular-nums; }
+  .dk-pilot-pop { color-scheme: dark; width: 304px; max-width: min(328px, var(--dk-pop-max-width, 328px)); max-height: min(76vh, 580px); overflow-y: auto; font-variant-numeric: tabular-nums; }
   :host-context(.light) #deck-metrics-strip:not([data-panel-contrast="dark"]) .dk-pilot-pop,
   #deck-metrics-strip[data-panel-contrast="light"] .dk-pilot-pop { color-scheme: light; }
   :host-context(.dark) #deck-metrics-strip:not([data-panel-contrast="light"]) .dk-pilot-pop,
   #deck-metrics-strip[data-panel-contrast="dark"] .dk-pilot-pop { color-scheme: dark; }
+  .dk-pilot-pop .dk-panel-content { color: var(--foreground, light-dark(#18181b, #ebebeb)); }
   .dk-pilot-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
   .dk-pilot-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, #2563eb 15%, transparent); color: #2563eb; }
   .dk-pilot-badge[data-mode="vertex"] { background: color-mix(in srgb, #0d9488 16%, transparent); color: #0d9488; }
@@ -68,12 +69,12 @@ export const QUOTA_PILOT_CSS = `
   .dk-pilot-name { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
   .dk-pilot-tag { font-size: 9.5px; font-weight: 600; padding: 1px 5px; border-radius: 999px; white-space: nowrap; line-height: 1.35; }
   .dk-pilot-tag[data-route="ultra"] { background: color-mix(in srgb, #2563eb 14%, transparent); color: #2563eb; }
-  .dk-pilot-tag[data-route="monthly"] { background: linear-gradient(90deg, color-mix(in srgb, #0d9488 18%, transparent), color-mix(in srgb, #d97706 18%, transparent)); color: #0f766e; border: 1px solid color-mix(in srgb, #0d9488 26%, transparent); }
-  .dk-pilot-tag[data-route="vertex"] { background: color-mix(in srgb, #0d9488 15%, transparent); color: #0d9488; }
+  .dk-pilot-tag[data-route="monthly"] { background: linear-gradient(90deg, color-mix(in srgb, #0d9488 18%, transparent), color-mix(in srgb, #d97706 18%, transparent)); color: light-dark(#0f766e, #5eead4); border: 1px solid color-mix(in srgb, #0d9488 26%, transparent); }
+  .dk-pilot-tag[data-route="vertex"] { background: color-mix(in srgb, #0d9488 15%, transparent); color: light-dark(#0f766e, #5eead4); }
   .dk-pilot-tag[data-route="byok"] { background: color-mix(in srgb, #d97706 16%, transparent); color: #d97706; }
   .dk-pilot-tag[data-route="codex"] { background: color-mix(in srgb, #7c3aed 13%, transparent); color: #7c3aed; }
   .dk-pilot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; line-height: 1.45; }
-  .dk-pilot-muted { opacity: .68; font-size: 10.5px; }
+  .dk-pilot-muted { opacity: .84; font-size: 10.5px; }
   .dk-pilot-bar { height: 5px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, currentColor 12%, transparent); margin: 4px 0; }
   .dk-pilot-bar > i { display: block; height: 100%; border-radius: 999px; background: #0d9488; transition: width .2s ease; }
   .dk-pilot-bar[data-pool="sub"] > i { background: #2563eb; }
@@ -147,15 +148,15 @@ export const QUOTA_PILOT_HTML = `
               <div class="dk-pilot-muted" data-pilot="codexMeta">等待 Codex 额度快照…</div>
               <div class="dk-pilot-advice" data-pilot="balanceAdvice" hidden></div>
             </div>
-            <div class="dk-pilot-pool" data-pilot="monthlySec" data-route="monthly" data-usable="false">
-              <div class="dk-pilot-row"><span class="dk-pilot-name"><span>本月优先池 ($40)</span><span class="dk-pilot-tag" data-route="monthly">Vertex / API</span></span><b data-pilot="monthlyText">--</b></div>
-              <div class="dk-pilot-bar" data-pool="monthly" data-pilot="monthlyBar"><i style="width:0%"></i></div>
-              <div class="dk-pilot-muted" data-pilot="monthlyMeta"></div>
-            </div>
             <div class="dk-pilot-pool" data-pilot="trialSec" data-route="vertex" data-usable="false">
-              <div class="dk-pilot-row"><span class="dk-pilot-name"><span>90天赠金池 ($300)</span><span class="dk-pilot-tag" data-route="vertex">仅 Vertex</span></span><b data-pilot="trialText">--</b></div>
+              <div class="dk-pilot-row"><span class="dk-pilot-name"><span>试用赠金池</span><span class="dk-pilot-tag" data-route="vertex">仅 Vertex · 优先燃尽</span></span><b data-pilot="trialText">--</b></div>
               <div class="dk-pilot-bar" data-pool="trial" data-pilot="trialBar"><i style="width:0%"></i></div>
               <div class="dk-pilot-muted" data-pilot="trialMeta"></div>
+            </div>
+            <div class="dk-pilot-pool" data-pilot="monthlySec" data-route="monthly" data-usable="false">
+              <div class="dk-pilot-row"><span class="dk-pilot-name"><span>开发者月度滚存池</span><span class="dk-pilot-tag" data-route="monthly">Vertex / API</span></span><b data-pilot="monthlyText">--</b></div>
+              <div class="dk-pilot-bar" data-pool="monthly" data-pilot="monthlyBar"><i style="width:0%"></i></div>
+              <div class="dk-pilot-muted" data-pilot="monthlyMeta"></div>
             </div>
             <div class="dk-pilot-pool" data-pilot="prepaySec" data-route="byok" data-usable="false" hidden>
               <div class="dk-pilot-row"><span class="dk-pilot-name"><span>自有预付余额</span><span class="dk-pilot-tag" data-route="byok">Gemini API</span></span><b data-pilot="prepayText">--</b></div>
@@ -236,7 +237,7 @@ export function bindQuotaPilotUi(root) {
       return;
     }
     const ultraLeft = st?.ultra?.available && typeof st?.ultra?.minGeminiPct === 'number' && st.ultra.minGeminiPct > 0;
-    const creditLeft = Boolean(st?.configured && st?.credentialsExist && !st?.credits?.cashAlert && (Number(st?.credits?.totalRemainingUsd) || 0) > (Number(st?.credits?.safetyFloorUsd) || 5));
+    const creditLeft = Boolean(st?.configured && st?.credentialsExist && !st?.credits?.cashAlert && (Number(st?.credits?.totalRemainingUsd) || 0) > Number(st?.credits?.safetyFloorUsd ?? 5));
     const needsConfirm = st?.activeMode !== 'byok' && (ultraLeft || creditLeft);
     const armed = root._pilotByokConfirmAt && (Date.now() - root._pilotByokConfirmAt) < 10_000;
     if (needsConfirm && !armed) {
@@ -244,7 +245,8 @@ export function bindQuotaPilotUi(root) {
       if (statusEl) {
         statusEl.dataset.err = 'false';
         const pShort = st?.plan?.shortName || '订阅';
-        statusEl.textContent = `${pShort} / Vertex 赠金仍有余量，再点一次「Gemini API」确认切入个人 API`;
+        const trial = st.credits?.trialRemainingUsd > 0 ? '90天试用赠金（仅 Vertex，优先燃尽）。' : '';
+        statusEl.textContent = `${pShort} / Vertex 赠金仍有余量。${trial}Gemini API 可用月度滚存赠金（跨通道备用），再点一次「Gemini API」确认切入个人 API。`;
       }
       return;
     }
@@ -259,6 +261,11 @@ export function renderQuotaPilotUi(root, state, isChild) {
   if (isChild || !state || state.enabled === false) {
     grp.hidden = true;
     return false;
+  }
+  const previous = root._pilotLatest;
+  if (previous?.byok?.selectedKeyId !== state.byok?.selectedKeyId
+      || (previous?.credits?.trialRemainingUsd > 0) !== (state.credits?.trialRemainingUsd > 0)) {
+    root._pilotByokConfirmAt = 0;
   }
   root._pilotLatest = state;
   grp.hidden = false;
@@ -296,7 +303,7 @@ export function renderQuotaPilotUi(root, state, isChild) {
   else if (mode === 'ultra' && minPct !== null && minPct <= 15) tone = 'danger';
   else if (prepay.autoRechargeRisk || prepay.touchedWhileCreditsRemain || prepay.lowBalanceWarning) tone = 'warn';
   else if (mode === 'ultra' && minPct !== null && minPct <= (cfg.warnThresholdPct || 20)) tone = 'warn';
-  else if (mode !== 'byok' && (credits.belowSafetyFloor || credits.monthlyLagWarning)) tone = 'warn';
+  else if (state.configured && (credits.belowSafetyFloor || credits.trialUrgencyWarning || credits.monthlyExpiryWarning)) tone = 'warn';
 
   grp.dataset.pilotMode = mode;
   grp.dataset.pilotTone = tone;
@@ -310,11 +317,12 @@ export function renderQuotaPilotUi(root, state, isChild) {
         : mode === 'byok'
           ? 'API'
           : (minPct !== null && minPct <= (cfg.warnThresholdPct || 20) ? `${planShort} ${minPct}%` : planShort);
+  const hasTrial = credits.trialPoolLimitUsd !== 0 || credits.trialRemainingUsd > 0;
   const pillDetail = mode === 'byok'
     ? (prepay.enabled ? fmtUsd(prepay.estimatedBalanceUsd) : String(byok.activeKeyLabel || byok.activeKeyMask || 'BYOK').slice(0, 12))
     : state.configured
-      ? (mode === 'vertex'
-        ? `${fmtUsd(credits.monthlyRemainingUsd)}+${fmtUsd(credits.trialRemainingUsd)}`
+      ? (mode === 'vertex' && hasTrial
+        ? `${fmtUsd(credits.trialRemainingUsd)}+${fmtUsd(credits.monthlyRemainingUsd)}`
         : fmtUsd(credits.totalRemainingUsd))
       : '';
   setTxt(get('pillLabel'), pillLabel);
@@ -445,26 +453,32 @@ export function renderQuotaPilotUi(root, state, isChild) {
     }
   }
 
-  const mLimit = Number(credits.monthlyPoolLimitUsd) || 40;
+  const mLimit = Number(credits.monthlyPoolLimitUsd) || 0;
   const mRem = Number(credits.monthlyRemainingUsd) || 0;
-  const mPct = Math.max(0, Math.min(100, Math.round((mRem / Math.max(1, mLimit)) * 100)));
+  const mPct = Math.max(0, Math.min(100, Math.round((mRem / (mLimit || mRem || 1)) * 100)));
   setTxt(get('monthlyText'), `${fmtUsd(mRem)} / ${fmtUsd(mLimit)}`);
   const mBar = get('monthlyBar');
   if (mBar?.firstElementChild) mBar.firstElementChild.style.width = `${mPct}%`;
-  setTxt(get('monthlyMeta'), `本月剩 ${credits.monthlyDaysLeft || '--'} 天 · 建议日均 ${fmtUsd(credits.monthlyDailyTargetUsd)}`);
+  const rollover = credits.monthlyRolloverMonths || cfg.monthlyRolloverMonths || 12;
+  const monthlyMeta = credits.monthlyExpiryDaysLeft != null
+    ? `最早批次剩 ${credits.monthlyExpiryDaysLeft} 天（${credits.monthlyGrantExpiryDate}）` : '跨通道备用（可在设置填到期日）';
+  setTxt(get('monthlyMeta'), `${rollover}个月滚动有效 · ${monthlyMeta}`);
 
-  const tLimit = Number(credits.trialPoolLimitUsd) || 300;
+  const tLimit = Number(credits.trialPoolLimitUsd) || 0;
   const tRem = Number(credits.trialRemainingUsd) || 0;
-  const tPct = Math.max(0, Math.min(100, Math.round((tRem / Math.max(1, tLimit)) * 100)));
+  const tPct = Math.max(0, Math.min(100, Math.round((tRem / (tLimit || tRem || 1)) * 100)));
   setTxt(get('trialText'), `${fmtUsd(tRem)} / ${fmtUsd(tLimit)}`);
   const tBar = get('trialBar');
   if (tBar?.firstElementChild) tBar.firstElementChild.style.width = `${tPct}%`;
   if (tBar) tBar.dataset.alert = String(Boolean(credits.belowSafetyFloor || credits.cashAlert));
-  const tMetaParts = [];
-  if (credits.trialDaysLeft) tMetaParts.push(`距到期剩 ${credits.trialDaysLeft} 天`);
-  if (credits.combinedDailyTargetUsd !== null) tMetaParts.push(`合并需日均 ${fmtUsd(credits.combinedDailyTargetUsd)}`);
-  if (!tMetaParts.length) tMetaParts.push('可在侧边栏填入到期日计算日均目标');
-  setTxt(get('trialMeta'), tMetaParts.join(' · '));
+  if (trialSec) trialSec.hidden = !hasTrial;
+  let trialMeta = credits.trialDaysLeft != null
+    ? `距 ${credits.trialExpiryDate} 剩 ${credits.trialDaysLeft} 天 · 建议日均 ${fmtUsd(credits.trialDailyTargetUsd)}`
+    : '未设到期日 · 可在设置中填入';
+  if (cfg.includeFutureMonthlyInTarget && credits.futureMonthlyUsd > 0) {
+    trialMeta += `（含后续月度 ${fmtUsd(credits.combinedDailyTargetUsd)}）`;
+  }
+  setTxt(get('trialMeta'), trialMeta);
 
   const prepaySec = get('prepaySec');
   if (prepaySec) {
@@ -515,6 +529,9 @@ export function renderQuotaPilotUi(root, state, isChild) {
     } else if (prepay.autoRechargeRisk) {
       level = 'warn';
       alertMsg = `防自动充值预警：计入 ${fmtUsd(prepay.lagBufferUsd)} 延迟缓冲后安全可花 ${fmtUsd(prepay.safeSpendableUsd)}，逼近自动充值门槛 ${fmtUsd(prepay.autoRechargeThresholdUsd)}（将扣卡 ${fmtUsd(prepay.autoRechargeAmountUsd)}）。`;
+    } else if (prepay.lowBalanceWarning) {
+      level = 'warn';
+      alertMsg = `自有预付余额 ${fmtUsd(prepay.estimatedBalanceUsd)} 已触及缓冲垫 ${fmtUsd(prepay.lagBufferUsd)}，请优先使用订阅或 Vertex AI。`;
     } else if (prepay.touchedWhileCreditsRemain) {
       level = 'warn';
       alertMsg = `Mode A 守财提醒：免费赠金尚余 ${fmtUsd(credits.totalRemainingUsd)}，但检测到已动用自有预付余额，建议优先用完赠金。`;
@@ -529,12 +546,15 @@ export function renderQuotaPilotUi(root, state, isChild) {
     } else if (credits.belowSafetyFloor) {
       level = 'warn';
       alertMsg = `赠金总额 (${fmtUsd(credits.totalRemainingUsd)}) 已触及安全垫 (${fmtUsd(credits.safetyFloorUsd)})。`;
-    } else if (credits.monthlyLagWarning) {
+    } else if (credits.trialUrgencyWarning || credits.monthlyExpiryWarning) {
       level = 'warn';
-      alertMsg = `距月底仅 ${credits.monthlyDaysLeft} 天，本月优先池还剩 ${fmtUsd(mRem)}，建议切 Vertex 跑重活。`;
+      const warnings = [];
+      if (credits.trialUrgencyWarning) warnings.push(`试用赠金距 ${credits.trialExpiryDate} 到期仅剩 ${credits.trialDaysLeft} 天，还剩 ${fmtUsd(tRem)}（建议日均 ${fmtUsd(credits.trialDailyTargetUsd)}），请优先通过 GCP Vertex AI 消耗。`);
+      if (credits.monthlyExpiryWarning) warnings.push(`最早一笔月度滚存赠金距 ${credits.monthlyGrantExpiryDate} 到期仅剩 ${credits.monthlyExpiryDaysLeft} 天（当前余量 ${fmtUsd(mRem)}）。`);
+      alertMsg = warnings.join(' ');
     } else if (mode === 'ultra' && ultra.available && minPct !== null && minPct <= 15) {
       level = 'danger';
-      alertMsg = `反重力额度已低于 15% 紧急线（5h ${ultra.gemini5hPct ?? '--'}% / 周 ${ultra.geminiWkPct ?? '--'}%），执行重工程前建议切换到 API 或其他模式以确保工程连续性。`;
+      alertMsg = `反重力额度已低于 15% 紧急线（5h ${ultra.gemini5hPct ?? '--'}% / 周 ${ultra.geminiWkPct ?? '--'}%），执行重工程前建议优先切至 GCP Vertex AI 赠金（次选 Gemini API 或其他模式）。`;
     }
     alertBox.hidden = !alertMsg;
     alertBox.dataset.level = level;

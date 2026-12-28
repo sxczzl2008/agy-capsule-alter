@@ -1,5 +1,6 @@
 import { createSign } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { cleanDate } from './quota_pilot_config.mjs';
 
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const BQ_SCOPE = 'https://www.googleapis.com/auth/bigquery.readonly';
@@ -88,6 +89,31 @@ export function daysLeftInMonth(nowTs = Date.now()) {
   return Math.max(1, lastDay - d.getDate() + 1);
 }
 
+export function addMonthsYmd(ymd, months) {
+  const date = new Date(cleanDate(ymd));
+  if (!Number.isFinite(date.getTime()) || !Number.isInteger(months)) return '';
+  const day = date.getUTCDate();
+  date.setUTCMonth(date.getUTCMonth() + months + 1, 0);
+  date.setUTCDate(Math.min(day, date.getUTCDate()));
+  return date.getUTCFullYear() >= 0 && date.getUTCFullYear() <= 9999 ? date.toISOString().slice(0, 10) : '';
+}
+
+export function resolveEarliestMonthlyExpiry(config) {
+  const months = Number(config.monthlyRolloverMonths || 12);
+  if (!Array.isArray(config.monthlyGrants) || !config.monthlyGrants.length) {
+    return cleanDate(config.monthlyGrantExpiryDate) || addMonthsYmd(config.monthlyGrantDate, months);
+  }
+  let earliest = '';
+  let earliestFunded = '';
+  for (const grant of config.monthlyGrants) {
+    const expiry = cleanDate(grant.expiryDate) || addMonthsYmd(grant.grantDate, months);
+    if (!expiry) continue;
+    if (!earliest || expiry < earliest) earliest = expiry;
+    if (grant.amountUsd > 0 && (!earliestFunded || expiry < earliestFunded)) earliestFunded = expiry;
+  }
+  return earliestFunded || earliest;
+}
+
 export function countFutureMonthsBefore(expiryYmd, nowTs = Date.now()) {
   const expMs = parseDateUtcMs(expiryYmd);
   if (!expMs) return 0;
@@ -98,6 +124,7 @@ export function countFutureMonthsBefore(expiryYmd, nowTs = Date.now()) {
 }
 
 export function classifyCreditPool(creditName = '', creditType = '') {
+  if (String(creditType || '').trim().toUpperCase() === 'DISCOUNT') return 'discount';
   const hay = `${creditName} ${creditType}`.toLowerCase();
   if (hay.includes('developer program') || hay.includes('credit_type_monthly') || hay.includes('monthly')) {
     return 'monthly';
@@ -109,13 +136,8 @@ export function classifyCreditPool(creditName = '', creditType = '') {
 }
 
 export function computeCreditSummary(config, bqObs = null, nowTs = Date.now()) {
-  const todayYmd = formatLocalYmd(nowTs);
-  const currentYm = todayYmd.slice(0, 7);
-  const baselineYm = (config.monthlyBaselineDate || '').slice(0, 7);
-
-  // If we moved into a new calendar month after the recorded baseline, the monthly pool refreshed.
-  const monthRolled = Boolean(baselineYm && baselineYm !== currentYm);
-  const monthlyAnchor = monthRolled ? config.monthlyPoolLimitUsd : config.monthlyBaselineRemainingUsd;
+  const todayMs = parseDateUtcMs(formatLocalYmd(nowTs));
+  const monthlyAnchor = config.monthlyBaselineRemainingUsd;
   const monthlyUsedBq = Math.max(0, Number(bqObs?.monthlyCreditUsedUsd || 0));
   const trialUsedBq = Math.max(0, Number(bqObs?.trialCreditUsedUsd || 0));
 
@@ -123,21 +145,22 @@ export function computeCreditSummary(config, bqObs = null, nowTs = Date.now()) {
   const trialRemainingUsd = Math.max(0, round2(config.trialBaselineRemainingUsd - trialUsedBq));
   const totalRemainingUsd = round2(monthlyRemainingUsd + trialRemainingUsd);
 
-  const monthDaysLeft = daysLeftInMonth(nowTs);
-  const monthlyDailyTargetUsd = round2(monthlyRemainingUsd / monthDaysLeft);
+  const monthlyGrantExpiryDate = resolveEarliestMonthlyExpiry(config);
+  const monthlyExpiryDaysLeft = monthlyGrantExpiryDate
+    ? Math.max(0, Math.ceil((Date.parse(monthlyGrantExpiryDate) - todayMs) / 86_400_000)) : null;
+  const monthlyUrgencyDays = Number(config.monthlyUrgencyDays || 14);
+  const monthlyExpiryWarning = monthlyExpiryDaysLeft !== null && monthlyExpiryDaysLeft <= monthlyUrgencyDays && monthlyRemainingUsd > 0;
 
-  let trialDaysLeft = null;
-  let futureMonthlyUsd = 0;
-  let combinedDailyTargetUsd = null;
-  const expMs = parseDateUtcMs(config.trialExpiryDate);
-  if (expMs) {
-    const todayMs = parseDateUtcMs(todayYmd);
-    trialDaysLeft = Math.max(1, Math.ceil((expMs - todayMs) / 86_400_000));
-    futureMonthlyUsd = config.includeFutureMonthlyInTarget
-      ? round2(countFutureMonthsBefore(config.trialExpiryDate, nowTs) * config.monthlyPoolLimitUsd)
-      : 0;
-    combinedDailyTargetUsd = round2((monthlyRemainingUsd + trialRemainingUsd + futureMonthlyUsd) / trialDaysLeft);
-  }
+  const trialExpiryDate = cleanDate(config.trialExpiryDate);
+  const trialDaysLeft = trialExpiryDate
+    ? Math.max(1, Math.ceil((Date.parse(trialExpiryDate) - todayMs) / 86_400_000)) : null;
+  const trialDailyTargetUsd = trialDaysLeft !== null ? round2(trialRemainingUsd / trialDaysLeft) : null;
+  const trialUrgencyDays = Number(config.trialUrgencyDays || 14);
+  const trialUrgencyWarning = trialDaysLeft !== null && trialDaysLeft <= trialUrgencyDays && trialRemainingUsd > Number(config.safetyFloorUsd || 0);
+  const futureMonthlyUsd = config.includeFutureMonthlyInTarget && trialDaysLeft !== null
+    ? round2(countFutureMonthsBefore(trialExpiryDate, nowTs) * config.monthlyPoolLimitUsd) : 0;
+  const combinedDailyTargetUsd = config.includeFutureMonthlyInTarget && trialDaysLeft !== null
+    ? round2((monthlyRemainingUsd + trialRemainingUsd + futureMonthlyUsd) / trialDaysLeft) : trialDailyTargetUsd;
 
   const netCashCostUsd = round2(Number(bqObs?.netCashCostUsd || 0));
   const grossCostUsd = round2(Number(bqObs?.grossCostUsd || 0));
@@ -150,21 +173,29 @@ export function computeCreditSummary(config, bqObs = null, nowTs = Date.now()) {
     : (!config.prepayEnabled && netCashCostUsd > 0.01);
   const cashAlert = vertexCashAlert;
   const belowSafetyFloor = totalRemainingUsd <= Number(config.safetyFloorUsd || 0);
-  const monthlyLagWarning = monthDaysLeft <= 6 && config.monthlyPoolLimitUsd > 0
-    && (monthlyRemainingUsd / config.monthlyPoolLimitUsd) > 0.3;
 
   return {
     monthlyPoolLimitUsd: config.monthlyPoolLimitUsd,
     monthlyRemainingUsd,
     monthlyUsedBqUsd: round2(monthlyUsedBq),
-    monthlyDaysLeft: monthDaysLeft,
-    monthlyDailyTargetUsd,
-    monthRolled,
+    monthlyDaysLeft: null,
+    monthlyDailyTargetUsd: null,
+    monthRolled: false,
+    monthlyRolloverMonths: Number(config.monthlyRolloverMonths || 12),
+    monthlyGrantDate: config.monthlyGrantDate || '',
+    monthlyGrantExpiryDate,
+    monthlyExpiryDaysLeft,
+    monthlyUrgencyDays,
+    monthlyExpiryWarning,
     trialPoolLimitUsd: config.trialPoolLimitUsd,
     trialRemainingUsd,
     trialUsedBqUsd: round2(trialUsedBq),
-    trialExpiryDate: config.trialExpiryDate || '',
+    trialExpiryDate,
     trialDaysLeft,
+    trialDailyTargetUsd,
+    trialUrgencyDays,
+    trialUrgencyWarning,
+    primaryPool: trialRemainingUsd > 0 ? 'trial' : monthlyRemainingUsd > 0 ? 'monthly' : 'none',
     futureMonthlyUsd,
     combinedDailyTargetUsd,
     totalRemainingUsd,
@@ -175,7 +206,7 @@ export function computeCreditSummary(config, bqObs = null, nowTs = Date.now()) {
     cashAlert,
     vertexCashAlert,
     belowSafetyFloor,
-    monthlyLagWarning,
+    monthlyLagWarning: false,
     safetyFloorUsd: config.safetyFloorUsd,
   };
 }
@@ -366,7 +397,6 @@ export async function queryBigQueryBilling(config, { getAccessToken, fetchImpl =
   const baselineDate = /^\d{4}-\d{2}-\d{2}$/.test(config.monthlyBaselineDate || '')
     ? config.monthlyBaselineDate
     : '2020-01-01';
-  const currentMonth = formatLocalYmd().slice(0, 7).replace('-', '');
 
   const prepayBaselineAt = Number(config.prepayBaselineAt || 0);
   const prepayDateFallback = /^\d{4}-\d{2}-\d{2}$/.test(config.prepayBaselineDate || '')
@@ -403,7 +433,6 @@ export async function queryBigQueryBilling(config, { getAccessToken, fetchImpl =
     FROM \`${pId}.${dId}.${tId}\`, UNNEST(credits) AS c
     WHERE DATE(usage_start_time) >= DATE('${baselineDate}')
     GROUP BY credit_name, credit_type, invoice_month
-    LIMIT 60
   `;
 
   const runQuery = async (query) => {
@@ -434,6 +463,7 @@ export async function queryBigQueryBilling(config, { getAccessToken, fetchImpl =
   let monthlyCreditUsedUsd = 0;
   let trialCreditUsedUsd = 0;
   let otherCreditUsedUsd = 0;
+  let discountCreditUsedUsd = 0;
   const breakdown = [];
   for (const row of credData?.rows || []) {
     const f = row?.f || [];
@@ -444,9 +474,11 @@ export async function queryBigQueryBilling(config, { getAccessToken, fetchImpl =
     const consumed = Math.max(0, -amt);
     const pool = classifyCreditPool(name, type);
     if (pool === 'monthly') {
-      if (!invMonth || invMonth === currentMonth) monthlyCreditUsedUsd += consumed;
+      monthlyCreditUsedUsd += consumed;
     } else if (pool === 'trial') {
       trialCreditUsedUsd += consumed;
+    } else if (pool === 'discount') {
+      discountCreditUsedUsd += consumed;
     } else {
       otherCreditUsedUsd += consumed;
     }
@@ -469,6 +501,7 @@ export async function queryBigQueryBilling(config, { getAccessToken, fetchImpl =
     monthlyCreditUsedUsd: round2(monthlyCreditUsedUsd),
     trialCreditUsedUsd: round2(trialCreditUsedUsd),
     otherCreditUsedUsd: round2(otherCreditUsedUsd),
+    discountCreditUsedUsd: round2(discountCreditUsedUsd),
     breakdown,
     latestUsageEnd,
     queriedAt: Date.now(),

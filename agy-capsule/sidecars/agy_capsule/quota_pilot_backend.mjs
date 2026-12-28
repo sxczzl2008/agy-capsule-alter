@@ -217,7 +217,8 @@ export function createQuotaPilotBackend({
     codexPrevWkPct: null,
     codexResetAt: 0,
     cashAlertSent: false,
-    monthlyLagSentDay: '',
+    trialUrgencySentDay: '',
+    monthlyExpirySentDay: '',
     prepayTouchedSent: false,
     prepayRiskTier: null, // 'risk' | 'critical' | null
   };
@@ -378,6 +379,10 @@ export function createQuotaPilotBackend({
         blockThirdPartyInVertex: config.blockThirdPartyInVertex,
         toastNotifications: config.toastNotifications,
         includeFutureMonthlyInTarget: config.includeFutureMonthlyInTarget,
+        trialUrgencyDays: config.trialUrgencyDays,
+        monthlyUrgencyDays: config.monthlyUrgencyDays,
+        monthlyRolloverMonths: config.monthlyRolloverMonths,
+        autoFallbackToByok: config.autoFallbackToByok,
         prepayEnabled: config.prepayEnabled,
       },
       diagnostics: lastDiagnostics,
@@ -461,10 +466,15 @@ export function createQuotaPilotBackend({
       }
     }
 
-    const today = new Date(now()).toISOString().slice(0, 10);
-    if (state.credits?.monthlyLagWarning && notified.monthlyLagSentDay !== today) {
-      notified.monthlyLagSentDay = today;
-      notifyImpl('本月 $40 赠金燃尽提醒', `本月仅剩 ${state.credits.monthlyDaysLeft} 天，月度赠金尚余 $${state.credits.monthlyRemainingUsd}，建议切入 Vertex 跑重任务。`);
+    const today = formatLocalYmd(now());
+    const c = state.credits;
+    if (c?.trialUrgencyWarning && notified.trialUrgencySentDay !== today) {
+      notified.trialUrgencySentDay = today;
+      notifyImpl('试用赠金到期临近提醒', `试用赠金将于 ${c.trialExpiryDate} 到期（剩 ${c.trialDaysLeft} 天），当前还剩 $${c.trialRemainingUsd.toFixed(2)}，建议日均消耗 $${c.trialDailyTargetUsd.toFixed(2)}（优先走 Vertex AI）。`);
+    }
+    if (c?.monthlyExpiryWarning && notified.monthlyExpirySentDay !== today) {
+      notified.monthlyExpirySentDay = today;
+      notifyImpl('月度滚存赠金临期提醒', `最早一笔月度滚存赠金将于 ${c.monthlyGrantExpiryDate} 到期（剩 ${c.monthlyExpiryDaysLeft} 天），当前池剩余 $${c.monthlyRemainingUsd.toFixed(2)}。`);
     }
 
     const cdxWk = state.codex?.available && !state.codex?.resetPassed && typeof state.codex?.weeklyPct === 'number'

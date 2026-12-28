@@ -2680,10 +2680,10 @@ function toView(d) {
     }
     if (isEmergency) {
       const emergencyMsg = quotaLang === 'zh-TW'
-        ? '已低於 15% 緊急線，執行重工程前建議切換到 API 或其他模式以確保工程連續性'
+        ? '已低於 15% 緊急線，執行重工程前建議優先切至 GCP Vertex AI 贈金（次選 Gemini API 或其他模式）'
         : quotaLang === 'en'
-          ? 'Below 15% emergency line — consider switching to API or another mode before heavy engineering for continuity.'
-          : '已低于 15% 紧急线，执行重工程前建议切换到 API 或其他模式以确保工程连续性';
+          ? 'Below 15% emergency line — use GCP Vertex AI credits first for heavy engineering, then Gemini API or another mode.'
+          : '已低于 15% 紧急线，执行重工程前建议优先切至 GCP Vertex AI 赠金（次选 Gemini API 或其他模式）';
       quotaHtml += '<div class="dk-q-emergency-note">' + escapeHtml(emergencyMsg) + '</div>';
     }
     quotaHtml += '</div>';

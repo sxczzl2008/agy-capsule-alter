@@ -16,13 +16,13 @@
 ### 1. 「赠金领航」底栏胶囊与三态无黑框一键切换（订阅方案 ↔ Vertex ↔ Gemini API）
 - **动态识别实际订阅方案 + 按模式严格分色归类**：通过 `GetUserStatus` 自动识别当前登录账号的真实 Google AI 方案（**Free / Plus / Pro / Ultra**，绝不写死某单一档位）；底栏胶囊、浮层、侧栏统计卡与 `/byok` 面板四端严格按可用模式分色归类，消除“订阅模式下可用赠金”的误解：
   - **🔵 蓝色（仅 L1 订阅可用）**：当前方案的 5h / 周额度；
-  - **🟢🟠 青→琥珀渐变（Vertex / API 通用）**：本月优先赠金池（`$40`）；
-  - **🟢 纯青色（仅 L2 Vertex 可用）**：90 天 GCP 试用赠金池（`$300`）；
+  - **🟢 纯青色（仅 L2 Vertex 可用 · 优先燃尽）**：GCP 试用赠金池（按到期日独立核算建议日均与可配置临期预警，无试用池时自动隐藏）；
+  - **🟢🟠 青→琥珀渐变（Vertex / API 通用 · 滚动有效）**：Google Developer Program 月度开发者滚存赠金池（单笔按发放日起默认 12 个月滚动有效，支持跨月累加、自定义额度/周期与最早批次到期日）；
   - **🟠 纯琥珀色（L3 Gemini API）**：自有预付余额池（独立监管）。
 - **跨模式订阅额度实时监控**：即使桌面端运行在 GCP Vertex AI（ADC）或个人 Gemini API（BYOK）模式下，后台仍通过剥离 `AGY_ADC_AUTH` 的 `agy usage --json` 持续监测订阅 5h/周额度与重置倒计时，并在回满后提醒回切。
 - **Windows 无黑框脱离式重启切换**：通过 `explorer.exe`（`Shell.Application` 隐藏会话）在独立桌面会话拉起纯 Node 重启器，全程零黑框闪窗、自动保留回环 CDP 参数（`--remote-debugging-port=0 --remote-debugging-address=127.0.0.1`）并清理 `config.json` 中残留的 `enableAdc: true`：
   - **切 `L1 Ultra 订阅`**：自动移除系统凭据 `antigravity.byok:gemini_api_key`，立即恢复 Ultra 5h/周额度与 Claude/GPT 模型目录（保险箱内的密钥原样保留）；
-  - **切 `L2 GCP Vertex 赠金`**：自动移除系统 BYOK 凭据并以 `AGY_ADC_AUTH=true` + 服务账号 JSON 启动，优先消耗每月赠金与 90 天试用赠金；
+  - **切 `L2 GCP Vertex 赠金`**：自动移除系统 BYOK 凭据并以 `AGY_ADC_AUTH=true` + 服务账号 JSON 启动，优先消耗仅支持 Vertex 且临近到期的 GCP 试用赠金，保留月度滚存赠金作为跨通道备用；
   - **切 `L3 个人 Gemini API (BYOK)`**：重启前先从本机 DPAPI 保险箱解密校验（失败不关正在运行的 App），命令行**不传明文 Key**，自动写入 UTF-8 系统凭据 `antigravity.byok:gemini_api_key` 后拉起，彻底告别在官方设置里反复复制粘贴与删除。
 
 ### 2. 独立「Gemini API 密钥保险箱」面板（`/byok`，与思考中译彻底分离）
@@ -31,14 +31,14 @@
 - **只读连通测通**：通过 `x-goog-api-key` 请求头调用官方只读 `models` 列表校验可用性（密钥不拼进 URL、不消耗推理额度）。
 - **防误切提醒**：当 Ultra 或 Vertex 赠金尚有余量时，切入 L3 个人 Gemini API 前提供轻量二次确认防误烧。
 - **第 4 池：自有预付余额独立监管（Mode A 严格守财）**：
-  - 与每月 `$40` / 90 天 `$300` 免费赠金池完全分账，绝不混入免费赠金的日均燃尽目标，同时提供「免费赠金 + 自有预付 = 全盘总弹药」通盘视图；
+  - 与免费试用赠金 / 月度滚存赠金完全分账，绝不混入免费赠金的日均燃尽目标，同时提供「免费赠金 + 自有预付 = 全盘总弹药」通盘视图；
   - **欠额自动充值 + 后台延迟防呆**：同时扣除「自动充值触发门槛」与「后台账单延迟缓冲」（吸收 BigQuery 1–6 小时出账盲区与预扣费差额），直观显示**防自动充值安全可花余量**，逼近门槛立刻亮橙/红警防误扣银行卡；
   - **双轨核销不重记**：BigQuery 账单按服务拆分（Gemini API 预付支出与 Vertex AI 现金红警互不误伤），并在最新账单时间戳之后叠加本地 SQLite 精确 token 实时估算；支持随时一键「校准余额」或「+ 记一笔新充值（自动顺延 1 年有效期）」。
 
 ### 3. GCP BigQuery 账单对账与 `hooks.json` 防扣卡护栏
-- **零依赖纯 Node BigQuery 对账**：用 Node 内置 `node:crypto`（RS256 JWT）+ `fetch` 直连 BigQuery REST API 查询 `gcp_billing_export_v1_*` 的 `cost` 与 `UNNEST(credits)`，分开统计每月赠金池与 90 天试用赠金池余量、计算建议日均燃尽速率，并在检测到非赠金净现金支出时触发红警。
+- **零依赖纯 Node BigQuery 对账**：用 Node 内置 `node:crypto`（RS256 JWT）+ `fetch` 直连 BigQuery REST API 查询 `gcp_billing_export_v1_*` 的 `cost` 与 `UNNEST(credits)`，自动隔离促销折扣（`DISCOUNT`）、跨月持续累计月度滚存池与试用池消耗、按到期日独立核算试用池建议日均燃尽速率，并在检测到非赠金净现金支出时触发红警。
 - **`PreInvocation` 防呆拦截**：处于 L2 Vertex 赠金模式时仅放行 Google 原生 Gemini 模型（`gemini-*`），**硬拦截 Claude / GPT 等第三方模型**以防不走试用赠金而直接扣卡；Ultra 进入低额度区提供去重预警；BYOK 模式下自动静默不误报。
-- **`Stop` 归零自动接管**：可选开启 Ultra 额度归零并在任务到达安全空闲断点（`fullyIdle`）且赠金高于安全垫时，自动通知并切入 Vertex 赠金。
+- **`Stop` 三阶归零自动接管**：可选开启归零自动切换，严格遵循 **`订阅池 → GCP Vertex AI → Gemini Developer API`** 优先级；仅在到达安全空闲断点（`fullyIdle`）且预付护栏安全时执行自动接管。
 
 ### 4. 工作台交互、宿主性能增强与 5 级思考正文实时中译
 - **宿主性能与长会话增强（全独立开关，即时生效）**：离屏/流式动画休眠、大图异步解码、Tailwind 样式索引重排、长代码块吸顶头与手动折叠、4 模式提问导航（右侧时间轴 / 左侧大纲弹窗 / 双侧 / 关闭）、`Alt+↑/↓` 轮次跳转、Windows 中键平滑滚动、底部空洞修复，以及对话流右键菜单（`/btw`、`/plan`、思考中译开关，`Shift+右键` 直通原生）。

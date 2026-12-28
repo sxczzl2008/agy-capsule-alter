@@ -74,15 +74,15 @@ export const QUOTA_PILOT_SIDEBAR_STATS_HTML = `
             <div class="qp-box-v" id="qp-v-codex">--</div>
             <div class="qp-box-s" id="qp-s-codex">等待探测</div>
           </div>
-          <div class="qp-box" data-route="monthly">
-            <div class="qp-box-k"><span>每月优先池 ($40/月)</span><span class="qp-tag" data-route="monthly">Vertex / API</span></div>
-            <div class="qp-box-v" id="qp-v-monthly">--</div>
-            <div class="qp-box-s" id="qp-s-monthly">--</div>
-          </div>
-          <div class="qp-box" data-route="vertex">
-            <div class="qp-box-k"><span>90天赠金池 ($300)</span><span class="qp-tag" data-route="vertex">仅 Vertex</span></div>
+          <div class="qp-box" data-route="vertex" id="qp-box-trial">
+            <div class="qp-box-k"><span>试用赠金池</span><span class="qp-tag" data-route="vertex">仅 Vertex · 优先燃尽</span></div>
             <div class="qp-box-v" id="qp-v-trial">--</div>
             <div class="qp-box-s" id="qp-s-trial">--</div>
+          </div>
+          <div class="qp-box" data-route="monthly">
+            <div class="qp-box-k"><span>开发者月度滚存池</span><span class="qp-tag" data-route="monthly">Vertex / API</span></div>
+            <div class="qp-box-v" id="qp-v-monthly">--</div>
+            <div class="qp-box-s" id="qp-s-monthly">--</div>
           </div>
           <div class="qp-box" data-route="byok">
             <div class="qp-box-k"><span>自有预付余额 (Mode A)</span><span class="qp-tag" data-route="byok">Gemini API</span></div>
@@ -112,18 +112,26 @@ export const QUOTA_PILOT_SIDEBAR_SETTINGS_HTML = `
         <div class="qp-field"><label for="qp-cfg-billing">GCP 结算账号 ID（可选备注）</label><input id="qp-cfg-billing" type="text" placeholder="例如 01XXXX-XXXXXX-XXXXXX" /></div>
         <div class="qp-field"><label for="qp-cfg-dataset">BigQuery 账单数据集</label><input id="qp-cfg-dataset" type="text" placeholder="billing_export" /></div>
         <div class="qp-field"><label for="qp-cfg-sa">服务账号 JSON 本机路径</label><input id="qp-cfg-sa" type="text" placeholder="C:\\Users\\...\\.gcp\\sa.json" /></div>
-        <div class="qp-field"><label for="qp-cfg-mrem">本月 $40 池期初剩余 ($)</label><input id="qp-cfg-mrem" type="number" step="0.01" min="0" /></div>
+        <div class="qp-field"><label for="qp-cfg-mlimit">月度赠金单笔额度 ($/月)</label><input id="qp-cfg-mlimit" type="number" step="1" min="0" /></div>
+        <div class="qp-field"><label for="qp-cfg-mrem">月度滚存池期初剩余 ($)</label><input id="qp-cfg-mrem" type="number" step="0.01" min="0" /></div>
         <div class="qp-field"><label for="qp-cfg-mdate">基线记录日期</label><input id="qp-cfg-mdate" type="date" /></div>
-        <div class="qp-field"><label for="qp-cfg-trem">90天 $300 池期初剩余 ($)</label><input id="qp-cfg-trem" type="number" step="0.01" min="0" /></div>
-        <div class="qp-field"><label for="qp-cfg-texp">90天赠金到期日期</label><input id="qp-cfg-texp" type="date" /></div>
+        <div class="qp-field"><label for="qp-cfg-tlimit">试用赠金总额度 ($，无则填 0)</label><input id="qp-cfg-tlimit" type="number" step="1" min="0" /></div>
+        <div class="qp-field"><label for="qp-cfg-trem">试用池期初剩余 ($)</label><input id="qp-cfg-trem" type="number" step="0.01" min="0" /></div>
+        <div class="qp-field"><label for="qp-cfg-texp">试用赠金到期日期</label><input id="qp-cfg-texp" type="date" /></div>
+        <div class="qp-field"><label for="qp-cfg-turgency">试用池临期提醒阈值 (天)</label><input id="qp-cfg-turgency" type="number" min="1" max="90" /></div>
+        <div class="qp-field"><label for="qp-cfg-murgency">月度池临期提醒阈值 (天)</label><input id="qp-cfg-murgency" type="number" min="1" max="90" /></div>
+        <div class="qp-field"><label for="qp-cfg-rollover">月度赠金滚动有效期 (月)</label><input id="qp-cfg-rollover" type="number" min="1" max="36" /></div>
+        <div class="qp-field"><label for="qp-cfg-grant">月度最早批次发放日 (可选)</label><input id="qp-cfg-grant" type="date" /></div>
+        <div class="qp-field"><label for="qp-cfg-expiry">月度最早批次到期日 (可选)</label><input id="qp-cfg-expiry" type="date" /></div>
         <div class="qp-field"><label for="qp-cfg-floor">防扣卡安全垫 ($)</label><input id="qp-cfg-floor" type="number" step="0.5" min="0" /></div>
         <div class="qp-field"><label for="qp-cfg-warn">订阅额度预警阈值 (%)</label><input id="qp-cfg-warn" type="number" step="1" min="1" max="50" /></div>
         <div class="qp-field"><label for="qp-cfg-cd">切换倒计时 (秒，0=立即)</label><input id="qp-cfg-cd" type="number" step="1" min="0" max="15" /></div>
       </div>
       <div class="qp-checks">
         <label><input id="qp-cfg-auto" type="checkbox" /> 订阅额度归零自动切 Vertex</label>
+        <label><input id="qp-cfg-fallback" type="checkbox" /> Vertex 不可用时自动回退 Gemini API (L3)</label>
         <label><input id="qp-cfg-block3p" type="checkbox" /> Vertex 模式拦截 Claude/GPT 防扣卡</label>
-        <label><input id="qp-cfg-future" type="checkbox" /> 燃尽目标计入后续月度 $40</label>
+        <label><input id="qp-cfg-future" type="checkbox" /> 燃尽目标计入后续月度赠金（可选）</label>
         <label><input id="qp-cfg-toast" type="checkbox" /> 启用 Windows 通知提醒</label>
       </div>
       <div class="qp-actions">
@@ -221,13 +229,20 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
         }
 
         const c = st.credits || {};
-        if ($('qp-v-monthly')) $('qp-v-monthly').textContent = fmtUsd(c.monthlyRemainingUsd) + ' / ' + fmtUsd(c.monthlyPoolLimitUsd);
-        if ($('qp-s-monthly')) $('qp-s-monthly').textContent = '剩 ' + (c.monthlyDaysLeft ?? '--') + ' 天 · 建议日均 ' + fmtUsd(c.monthlyDailyTargetUsd);
+        if ($('qp-box-trial')) $('qp-box-trial').hidden = c.trialPoolLimitUsd === 0 && c.trialRemainingUsd <= 0;
         if ($('qp-v-trial')) $('qp-v-trial').textContent = fmtUsd(c.trialRemainingUsd) + ' / ' + fmtUsd(c.trialPoolLimitUsd);
         if ($('qp-s-trial')) {
-          $('qp-s-trial').textContent = c.trialDaysLeft
-            ? ('剩 ' + c.trialDaysLeft + ' 天 · 合并需日均 ' + fmtUsd(c.combinedDailyTargetUsd))
-            : '请到设置填入到期日';
+          const extra = st.configSummary?.includeFutureMonthlyInTarget && c.futureMonthlyUsd > 0
+            ? '（含后续月度 ' + fmtUsd(c.combinedDailyTargetUsd) + '）' : '';
+          $('qp-s-trial').textContent = c.trialDaysLeft != null
+            ? '距 ' + c.trialExpiryDate + ' 剩 ' + c.trialDaysLeft + ' 天 · 建议日均 ' + fmtUsd(c.trialDailyTargetUsd) + extra
+            : '未设到期日 · 可在设置中填入';
+        }
+        if ($('qp-v-monthly')) $('qp-v-monthly').textContent = fmtUsd(c.monthlyRemainingUsd) + ' / ' + fmtUsd(c.monthlyPoolLimitUsd);
+        if ($('qp-s-monthly')) {
+          $('qp-s-monthly').textContent = (c.monthlyRolloverMonths || 12) + '个月滚动有效 · ' + (c.monthlyExpiryDaysLeft != null
+            ? '最早批次剩 ' + c.monthlyExpiryDaysLeft + ' 天（' + c.monthlyGrantExpiryDate + '）'
+            : '跨通道备用（可在设置填到期日）');
         }
         const p = st.prepay || {};
         if ($('qp-v-prepay')) {
@@ -317,14 +332,22 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
         setVal('qp-cfg-billing', cfg.billingAccountId);
         setVal('qp-cfg-dataset', cfg.datasetId);
         setVal('qp-cfg-sa', cfg.credentialsPath);
+        setVal('qp-cfg-mlimit', cfg.monthlyPoolLimitUsd);
         setVal('qp-cfg-mrem', cfg.monthlyBaselineRemainingUsd);
         setVal('qp-cfg-mdate', cfg.monthlyBaselineDate);
+        setVal('qp-cfg-tlimit', cfg.trialPoolLimitUsd);
         setVal('qp-cfg-trem', cfg.trialBaselineRemainingUsd);
         setVal('qp-cfg-texp', cfg.trialExpiryDate);
+        setVal('qp-cfg-turgency', cfg.trialUrgencyDays);
+        setVal('qp-cfg-murgency', cfg.monthlyUrgencyDays);
+        setVal('qp-cfg-rollover', cfg.monthlyRolloverMonths);
+        setVal('qp-cfg-grant', cfg.monthlyGrantDate);
+        setVal('qp-cfg-expiry', cfg.monthlyGrantExpiryDate);
         setVal('qp-cfg-floor', cfg.safetyFloorUsd);
         setVal('qp-cfg-warn', cfg.warnThresholdPct);
         setVal('qp-cfg-cd', cfg.countdownSec);
         setChk('qp-cfg-auto', cfg.autoSwitchOnZero);
+        setChk('qp-cfg-fallback', cfg.autoFallbackToByok);
         setChk('qp-cfg-block3p', cfg.blockThirdPartyInVertex);
         setChk('qp-cfg-future', cfg.includeFutureMonthlyInTarget);
         setChk('qp-cfg-toast', cfg.toastNotifications);
@@ -338,10 +361,18 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
           billingAccountId: val('qp-cfg-billing'),
           datasetId: val('qp-cfg-dataset'),
           credentialsPath: val('qp-cfg-sa'),
+          monthlyPoolLimitUsd: Number(val('qp-cfg-mlimit')),
           monthlyBaselineRemainingUsd: Number(val('qp-cfg-mrem')),
           monthlyBaselineDate: val('qp-cfg-mdate'),
+          trialPoolLimitUsd: Number(val('qp-cfg-tlimit')),
           trialBaselineRemainingUsd: Number(val('qp-cfg-trem')),
           trialExpiryDate: val('qp-cfg-texp'),
+          trialUrgencyDays: Number(val('qp-cfg-turgency')),
+          monthlyUrgencyDays: Number(val('qp-cfg-murgency')),
+          monthlyRolloverMonths: Number(val('qp-cfg-rollover')),
+          monthlyGrantDate: val('qp-cfg-grant'),
+          monthlyGrantExpiryDate: val('qp-cfg-expiry'),
+          autoFallbackToByok: chk('qp-cfg-fallback'),
           safetyFloorUsd: Number(val('qp-cfg-floor')),
           warnThresholdPct: Number(val('qp-cfg-warn')),
           countdownSec: Number(val('qp-cfg-cd')),
@@ -390,14 +421,15 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
           return;
         }
         const uLeft = latestState?.ultra?.available && typeof latestState?.ultra?.minGeminiPct === 'number' && latestState.ultra.minGeminiPct > 0;
-        const cLeft = Boolean(latestState?.configured && latestState?.credentialsExist && !latestState?.credits?.cashAlert && (Number(latestState?.credits?.totalRemainingUsd) || 0) > (Number(latestState?.credits?.safetyFloorUsd) || 5));
+        const cLeft = Boolean(latestState?.configured && latestState?.credentialsExist && !latestState?.credits?.cashAlert && (Number(latestState?.credits?.totalRemainingUsd) || 0) > Number(latestState?.credits?.safetyFloorUsd ?? 5));
         if (latestState?.activeMode !== 'byok' && (uLeft || cLeft) && (Date.now() - byokConfirmAt) > 10_000) {
           byokConfirmAt = Date.now();
           const msgEl = $('qp-stats-msg');
           if (msgEl) {
             msgEl.dataset.err = 'false';
             const pShort = latestState?.plan?.shortName || '订阅';
-            msgEl.textContent = '提醒：' + pShort + ' / Vertex 赠金尚有余量，再点一次「切 Gemini API」确认切入个人 API 模式。';
+            const trial = latestState.credits?.trialRemainingUsd > 0 ? '90天试用赠金（仅 Vertex，优先燃尽）。' : '';
+            msgEl.textContent = '提醒：' + pShort + ' / Vertex 赠金尚有余量。' + trial + 'Gemini API 可用月度滚存赠金（跨通道备用），再点一次「切 Gemini API」确认切入个人 API 模式。';
           }
           return;
         }

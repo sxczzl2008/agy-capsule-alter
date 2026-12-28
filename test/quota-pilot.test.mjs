@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPilotConfigStore, normalizePilotConfig } from '../agy-capsule/sidecars/agy_capsule/quota_pilot_config.mjs';
 import {
+  addMonthsYmd,
   classifyCreditPool,
   computeCreditSummary,
   computePrepaySummary,
@@ -43,17 +44,36 @@ test('normalizePilotConfig clamps numbers, sanitizes dates, and keeps safe neutr
   assert.equal(def.datasetId, 'billing_export');
   assert.equal(def.blockThirdPartyInVertex, true);
   assert.equal(def.autoSwitchOnZero, false);
+  assert.equal(def.autoFallbackToByok, true);
+  assert.equal(def.includeFutureMonthlyInTarget, false);
+  assert.equal(def.trialUrgencyDays, 14);
+  assert.equal(def.monthlyUrgencyDays, 14);
+  assert.equal(def.monthlyRolloverMonths, 12);
+  assert.deepEqual(def.monthlyGrants, []);
 
   const clamped = normalizePilotConfig({
     projectId: 'my-proj\n\r',
     warnThresholdPct: 99,
     countdownSec: -3,
+    trialUrgencyDays: 99,
+    monthlyUrgencyDays: -1,
+    monthlyRolloverMonths: 55,
+    includeFutureMonthlyInTarget: 'true',
+    monthlyGrants: [null, { grantDate: '2032-02-30' }, { label: 'a'.repeat(60), amountUsd: 12345 },
+      ...Array(30).fill({ amountUsd: -5, expiryDate: '2032-02-29' })],
     trialExpiryDate: 'not-a-date',
     monthlyBaselineDate: '2026-12-10',
   });
   assert.equal(clamped.projectId, 'my-proj');
   assert.equal(clamped.warnThresholdPct, 50);
   assert.equal(clamped.countdownSec, 0);
+  assert.equal(clamped.trialUrgencyDays, 90);
+  assert.equal(clamped.monthlyUrgencyDays, 1);
+  assert.equal(clamped.monthlyRolloverMonths, 36);
+  assert.equal(clamped.includeFutureMonthlyInTarget, false);
+  assert.equal(clamped.monthlyGrants.length, 24);
+  assert.deepEqual(clamped.monthlyGrants[0], { label: 'a'.repeat(48), amountUsd: 10000, grantDate: '', expiryDate: '' });
+  assert.deepEqual(clamped.monthlyGrants[1], { label: '', amountUsd: 0, grantDate: '', expiryDate: '2032-02-29' });
   assert.equal(clamped.trialExpiryDate, '');
   assert.equal(clamped.monthlyBaselineDate, '2026-12-10');
 });
@@ -75,7 +95,9 @@ test('createPilotConfigStore persists atomically outside repo', () => {
 test('classifyCreditPool and computeCreditSummary compute burn rates, rollover, and alerts accurately', () => {
   assert.equal(classifyCreditPool('Google Developer Program premium benefit', 'CREDIT_TYPE_MONTHLY'), 'monthly');
   assert.equal(classifyCreditPool('GCP Free Credit', 'FREE_TRIAL'), 'trial');
-  assert.equal(classifyCreditPool('Other Promo', 'DISCOUNT'), 'other');
+  assert.equal(classifyCreditPool('50% promotional discount for Gemini 4 SKUs', 'DISCOUNT'), 'discount');
+  assert.equal(classifyCreditPool('monthly promotional discount', ' discount '), 'discount');
+  assert.equal(classifyCreditPool('Other Promo'), 'other');
 
   const cfg = normalizePilotConfig({
     monthlyPoolLimitUsd: 40,
@@ -87,7 +109,7 @@ test('classifyCreditPool and computeCreditSummary compute burn rates, rollover, 
     includeFutureMonthlyInTarget: true,
     safetyFloorUsd: 5,
   });
-  const nowDec10 = Date.UTC(2026, 11, 10, 5, 0, 0);
+  const nowDec10 = new Date(2026, 11, 10, 12).getTime();
   const sum = computeCreditSummary(cfg, { monthlyCreditUsedUsd: 3.64, trialCreditUsedUsd: 10, netCashCostUsd: 0 }, nowDec10);
   assert.equal(sum.monthRolled, false);
   assert.equal(sum.monthlyRemainingUsd, 15);
@@ -99,12 +121,78 @@ test('classifyCreditPool and computeCreditSummary compute burn rates, rollover, 
   assert.equal(sum.cashAlert, false);
   assert.equal(sum.belowSafetyFloor, false);
 
-  // Month rollover resets monthly anchor to full $40
+  // Calendar boundaries never reset the calibrated balance.
   const nowJan05 = Date.UTC(2027, 0, 5, 5, 0, 0);
   const rolled = computeCreditSummary(cfg, { monthlyCreditUsedUsd: 5, trialCreditUsedUsd: 0, netCashCostUsd: 0.25 }, nowJan05);
-  assert.equal(rolled.monthRolled, true);
-  assert.equal(rolled.monthlyRemainingUsd, 35);
+  assert.equal(rolled.monthRolled, false);
+  assert.equal(rolled.monthlyRemainingUsd, 13.64);
+  assert.equal(rolled.monthlyLagWarning, false);
+  assert.equal(rolled.monthlyDaysLeft, null);
+  assert.equal(rolled.monthlyDailyTargetUsd, null);
   assert.equal(rolled.cashAlert, true);
+});
+
+test('trial-only targets and urgency follow local dates, custom thresholds and pool sizes', () => {
+  const now = new Date(2031, 0, 31, 23).getTime();
+  const summary = patch => computeCreditSummary(normalizePilotConfig({
+    trialPoolLimitUsd: 120, trialBaselineRemainingUsd: 104, trialExpiryDate: '2031-02-10',
+    ...patch,
+  }), { trialCreditUsedUsd: 3 }, now);
+  for (const monthlyPoolLimitUsd of [10, 100]) {
+    for (const trialUrgencyDays of [20, 7]) {
+      const c = summary({ monthlyPoolLimitUsd, monthlyBaselineRemainingUsd: monthlyPoolLimitUsd, trialUrgencyDays });
+      assert.equal(c.primaryPool, 'trial');
+      assert.equal(c.trialDaysLeft, 10);
+      assert.equal(c.trialDailyTargetUsd, 10.1);
+      assert.equal(c.combinedDailyTargetUsd, c.trialDailyTargetUsd);
+      assert.equal(c.trialUrgencyWarning, trialUrgencyDays === 20);
+      assert.equal(c.futureMonthlyUsd, 0);
+      assert.equal(c.monthlyLagWarning, false);
+      assert.equal(c.monthlyExpiryDaysLeft, null);
+      assert.equal(c.monthlyExpiryWarning, false);
+      assert.equal(c.totalRemainingUsd, c.trialRemainingUsd + c.monthlyRemainingUsd);
+    }
+    const optIn = summary({ monthlyPoolLimitUsd, includeFutureMonthlyInTarget: true });
+    assert.equal(optIn.futureMonthlyUsd, monthlyPoolLimitUsd);
+    assert.equal(optIn.trialDailyTargetUsd, 10.1);
+    assert.equal(optIn.combinedDailyTargetUsd, (optIn.totalRemainingUsd + monthlyPoolLimitUsd) / 10);
+  }
+  const disabled = { trialPoolLimitUsd: 0, trialBaselineRemainingUsd: 0 };
+  assert.equal(summary(disabled).primaryPool, 'monthly');
+  assert.equal(summary(disabled).trialDailyTargetUsd, 0);
+  assert.equal(summary(disabled).trialUrgencyWarning, false);
+  assert.equal(summary({ ...disabled, monthlyBaselineRemainingUsd: 0 }).primaryPool, 'none');
+  assert.equal(summary({ trialBaselineRemainingUsd: 8, safetyFloorUsd: 5 }).trialUrgencyWarning, false);
+  assert.equal(summary({ trialExpiryDate: '2031-01-30' }).trialDaysLeft, 1);
+  const noDate = summary({ trialExpiryDate: '', includeFutureMonthlyInTarget: true });
+  assert.equal(noDate.trialDailyTargetUsd, null);
+  assert.equal(noDate.combinedDailyTargetUsd, null);
+  assert.equal(noDate.trialUrgencyWarning, false);
+});
+
+test('rolling expiry clamps UTC month ends, honors overrides and prefers funded batches with dates', () => {
+  assert.equal(addMonthsYmd('2032-02-29', 12), '2033-02-28');
+  assert.equal(addMonthsYmd('2031-12-31', 2), '2032-02-29');
+  assert.equal(addMonthsYmd('2031-02-29', 1), '');
+  const now = new Date(2032, 1, 20, 12).getTime();
+  const summary = patch => computeCreditSummary(normalizePilotConfig({
+    monthlyGrantDate: '2031-11-30', monthlyRolloverMonths: 3, monthlyUrgencyDays: 9, ...patch,
+  }), null, now);
+  assert.equal(summary().monthlyGrantExpiryDate, '2032-02-29');
+  assert.equal(summary().monthlyExpiryDaysLeft, 9);
+  assert.equal(summary().monthlyExpiryWarning, true);
+  assert.equal(summary({ monthlyUrgencyDays: 8 }).monthlyExpiryWarning, false);
+  assert.equal(summary({ monthlyBaselineRemainingUsd: 0 }).monthlyExpiryWarning, false);
+  const override = { monthlyGrantExpiryDate: '2032-02-19' };
+  assert.equal(summary(override).monthlyExpiryDaysLeft, 0);
+  const batches = [
+    { expiryDate: '2032-02-21' },
+    { amountUsd: 12, expiryDate: '2032-04-01' },
+    { amountUsd: 5, grantDate: '2031-11-24' },
+    { amountUsd: 20 },
+  ];
+  assert.equal(summary({ ...override, monthlyGrants: batches }).monthlyGrantExpiryDate, '2032-02-24');
+  assert.equal(summary({ monthlyGrants: batches.map(g => ({ ...g, amountUsd: 0 })) }).monthlyGrantExpiryDate, '2032-02-21');
 });
 
 test('queryBigQueryBilling handles awaiting_table and ok credit aggregation via REST mock', async () => {
@@ -120,27 +208,37 @@ test('queryBigQueryBilling handles awaiting_table and ok credit aggregation via 
   let calls = 0;
   const okRes = await queryBigQueryBilling(cfg, {
     getAccessToken,
-    fetchImpl: async (url) => {
+    fetchImpl: async (url, init) => {
       calls += 1;
       if (url.includes('/tables')) {
         return new Response(JSON.stringify({ tables: [{ tableReference: { tableId: 'gcp_billing_export_v1_ABCDEF_123456' } }] }), { status: 200 });
       }
+      const { query } = JSON.parse(init.body);
+      assert.match(query, /WHERE DATE\(usage_start_time\) >= DATE\('2026-12-10'\)/);
       if (calls === 2) {
-        return new Response(JSON.stringify({ rows: [{ f: [{ v: '12.5' }, { v: '-12.5' }, { v: '2026-12-10T10:00:00Z' }, { v: '4' }] }] }), { status: 200 });
+        return new Response(JSON.stringify({ rows: [{ f: [{ v: '20' }, { v: '-20' }, { v: '2027-01-10T10:00:00Z' }, { v: '5' }] }] }), { status: 200 });
       }
       return new Response(JSON.stringify({
         rows: [
-          { f: [{ v: 'Google Developer Program premium benefit' }, { v: 'CREDIT_TYPE_MONTHLY' }, { v: '' }, { v: '-8.5' }] },
+          { f: [{ v: 'Google Developer Program premium benefit' }, { v: 'CREDIT_TYPE_MONTHLY' }, { v: '202612' }, { v: '-8.5' }] },
+          { f: [{ v: 'Monthly' }, { v: 'PROMOTION' }, { v: '202701' }, { v: '-2.5' }] },
+          { f: [{ v: '50% promotional discount for Gemini 4 SKUs' }, { v: 'DISCOUNT' }, { v: '202701' }, { v: '-3' }] },
+          { f: [{ v: 'Other' }, { v: 'OTHER' }, { v: '202612' }, { v: '-2' }] },
           { f: [{ v: 'GCP Free Credit' }, { v: 'PROMOTION' }, { v: '' }, { v: '-4.0' }] },
         ],
       }), { status: 200 });
     },
   });
   assert.equal(okRes.status, 'ok');
-  assert.equal(okRes.grossCostUsd, 12.5);
+  assert.equal(okRes.grossCostUsd, 20);
   assert.equal(okRes.netCashCostUsd, 0);
-  assert.equal(okRes.monthlyCreditUsedUsd, 8.5);
+  assert.equal(okRes.monthlyCreditUsedUsd, 11);
+  assert.equal(okRes.discountCreditUsedUsd, 3);
+  assert.equal(okRes.otherCreditUsedUsd, 2);
   assert.equal(okRes.trialCreditUsedUsd, 4);
+  const c = computeCreditSummary({ ...cfg, monthlyBaselineRemainingUsd: 17 }, okRes, new Date(2027, 0, 12).getTime());
+  assert.equal(c.monthlyRemainingUsd, 6);
+  assert.equal(c.trialRemainingUsd, cfg.trialBaselineRemainingUsd - 4);
 });
 
 test('parseAgyUsageJson extracts Gemini and 3p 5h/weekly buckets', () => {
@@ -191,6 +289,15 @@ test('PreInvocation hook blocks third-party models in Vertex mode and allows nat
   );
   assert.equal(blocked.output.terminationBehavior, 'terminate');
   assert.match(blocked.output.injectSteps[0].errorMessage.userMessage, /claude-opus-5-5-high/);
+  const translator = { AGY_ALTER_ULTRA_3P_TRANSLATOR: '1' };
+  const invoke = env => evaluateHookEvent(
+    { hookEventName: 'PreInvocation', modelName: 'gpt-example' },
+    { env, state: { activeMode: 'vertex' }, config: { enabled: false } },
+  ).output;
+  assert.equal(invoke({}).terminationBehavior, 'terminate');
+  assert.equal(invoke({ ...translator, AGY_ADC_AUTH: 'true' }).terminationBehavior, 'terminate');
+  assert.equal(invoke({ ...translator, GOOGLE_APPLICATION_CREDENTIALS: 'fixture.json' }).terminationBehavior, 'terminate');
+  assert.deepEqual(invoke(translator), {});
 
   const allowed = evaluateHookEvent(
     { hookEventName: 'PreInvocation', modelName: 'gemini-4-neon-xhigh', invocationNum: 0 },
@@ -220,6 +327,7 @@ test('PreInvocation hook emits deduplicated Ultra warning once per tier and Stop
       { env: {}, config: { warnThresholdPct: 20 }, state: lowState, memo: {}, now },
     );
     assert.equal(r1.output.injectSteps.length, 1);
+    assert.match(r1.output.injectSteps[0].systemMessage.systemMessage, /优先切入 GCP Vertex AI/);
     const r2 = evaluateHookEvent(
       { hookEventName: 'PreInvocation', modelName: 'gemini-4-neon', invocationNum: 0, conversationId: 'conv-1' },
       { env: {}, config: { warnThresholdPct: 20 }, state: lowState, memo: r1.memo, now },
@@ -246,6 +354,100 @@ test('PreInvocation hook emits deduplicated Ultra warning once per tier and Stop
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('Stop prioritizes Vertex, returns to fresh Ultra and gates every BYOK fallback on wallet safety', () => {
+  const now = Date.now();
+  const ultra = { available: true, observedAt: now - 1000, minGeminiPct: 0 };
+  const byok = { selectedKeyId: ' fixture ', selectedKeyLabel: 'demo' };
+  const prepay = { enabled: true, safeSpendableUsd: 2 };
+  const stop = ({ state, config, input, memo } = {}) => evaluateHookEvent(
+    { hookEventName: 'Stop', fullyIdle: true, ...input },
+    { env: {}, now, memo, config: { autoSwitchOnZero: true, countdownSec: 3, ...config },
+      state: { activeMode: 'ultra', ultra, byok, prepay, ...state } },
+  );
+  const config = { credentialsPath: process.execPath };
+  const fallback = [{ type: 'autoSwitchByok', keyId: 'fixture', keyLabel: 'demo', delayMs: 3000 }];
+  const recovered = { ...ultra, minGeminiPct: 1 };
+  const error = { terminationReason: 'ERROR', error: '429 quota exceeded' };
+  const vertex = { activeMode: 'vertex' };
+  assert.deepEqual(stop({ config }).sideEffects, [{ type: 'autoSwitchVertex', credentialsPath: process.execPath, delayMs: 3000 }]);
+  assert.deepEqual(stop().sideEffects, fallback);
+  assert.deepEqual(stop({ state: { ultra: recovered } }).sideEffects, []);
+  assert.deepEqual(stop({ state: { ultra: recovered }, input: error }).sideEffects, fallback);
+  assert.deepEqual(stop({ state: vertex }).sideEffects, []);
+  assert.deepEqual(stop({ state: vertex, input: error }).sideEffects, fallback);
+  for (const credits of [{ cashAlert: true }, { belowSafetyFloor: true }]) {
+    assert.deepEqual(stop({ config, state: { credits } }).sideEffects, fallback);
+    assert.deepEqual(stop({ state: { ...vertex, credits } }).sideEffects, fallback);
+    assert.deepEqual(stop({ state: { ...vertex, credits, ultra: recovered } }).sideEffects, [{ type: 'autoSwitchUltra', delayMs: 3000 }]);
+    assert.deepEqual(stop({ state: { ...vertex, credits, ultra: { ...recovered, observedAt: now - 16 * 60_000 } } }).sideEffects, fallback);
+  }
+  for (const activeMode of ['ultra', 'vertex']) {
+    const state = { activeMode, credits: { cashAlert: true, monthlyRemainingUsd: 10 } };
+    for (const flag of ['autoRechargeRisk', 'autoRechargeCritical', 'lowBalanceWarning']) {
+      const blocked = stop({ state: { ...state, prepay: { ...prepay, [flag]: true } } });
+      assert.deepEqual(blocked.sideEffects, []);
+      assert.equal(blocked.memo.lastAutoSwitchAt, 0);
+    }
+    for (const config of [{ autoFallbackToByok: false }, { autoSwitchOnZero: false }, { enabled: false }]) {
+      assert.deepEqual(stop({ state, config }).sideEffects, []);
+    }
+    assert.deepEqual(stop({ state: { ...state, byok: { selectedKeyId: '  ' } } }).sideEffects, []);
+    assert.deepEqual(stop({ state, input: { fullyIdle: false } }).sideEffects, []);
+    assert.deepEqual(stop({ state, memo: stop().memo }).sideEffects, []);
+  }
+  const empty = { enabled: true, safeSpendableUsd: 0 };
+  assert.deepEqual(stop({ state: { prepay: empty } }).sideEffects, []);
+  assert.deepEqual(stop({ state: { prepay: empty, credits: { monthlyRemainingUsd: 1 } } }).sideEffects, fallback);
+  assert.deepEqual(stop({ state: { prepay: { enabled: false } } }).sideEffects, fallback);
+  assert.deepEqual(stop({ state: { activeMode: 'byok' }, input: error }).sideEffects, []);
+  for (const balance of [10, 15, 15.01]) {
+    const wallet = computePrepaySummary(normalizePilotConfig({
+      prepayEnabled: true, prepayAutoRechargeEnabled: true, prepayBaselineBalanceUsd: balance,
+    }), {});
+    assert.equal(wallet.autoRechargeGuardLineUsd, 15);
+    assert.deepEqual(stop({ state: { prepay: wallet } }).sideEffects, balance > 15 ? fallback : []);
+  }
+});
+
+test('backend exposes lifecycle settings and deduplicates each expiry alert per local day', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'qp-expiry-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const messages = [];
+  let day = 20;
+  const backend = createQuotaPilotBackend({
+    configPath: join(dir, 'cfg.json'), statePath: join(dir, 'state.json'), vaultPath: join(dir, 'vault.json'),
+    env: {}, bootSystemByok: { present: false }, now: () => new Date(2032, 1, day, 0, 1).getTime(),
+    notifyImpl: (...args) => messages.push(args),
+  });
+  t.after(() => backend.dispose());
+  backend.updateConfig({
+    trialBaselineRemainingUsd: 21, trialExpiryDate: '2032-02-27', trialUrgencyDays: 7,
+    monthlyRolloverMonths: 2, monthlyGrantDate: '2031-12-31', monthlyBaselineRemainingUsd: 8,
+    autoFallbackToByok: false,
+  });
+  const { configSummary, activeMode, credits } = backend.getState();
+  assert.equal(activeMode, 'ultra');
+  assert.equal(credits.totalRemainingUsd, 29);
+  assert.equal(configSummary.trialUrgencyDays, 7);
+  assert.equal(configSummary.monthlyRolloverMonths, 2);
+  assert.equal(configSummary.autoFallbackToByok, false);
+  assert.equal(configSummary.includeFutureMonthlyInTarget, false);
+  assert.equal(configSummary.blockThirdPartyInVertex, true);
+  assert.equal(configSummary.prepayEnabled, false);
+  backend.observeHostQuota([]);
+  backend.observeHostQuota([]);
+  assert.deepEqual(messages.map(m => m[0]), ['试用赠金到期临近提醒', '月度滚存赠金临期提醒']);
+  assert.match(messages[0][1], /2032-02-27.*7 天.*\$21\.00.*\$3\.00.*Vertex AI/);
+  assert.match(messages[1][1], /2032-02-29.*9 天.*\$8\.00/);
+  day++;
+  backend.observeHostQuota([]);
+  assert.equal(messages.length, 4);
+  day = 29;
+  backend.updateConfig({ trialExpiryDate: '', monthlyGrantDate: '' });
+  backend.observeHostQuota([]);
+  assert.equal(messages.length, 4);
 });
 
 test('runtime bundle, sidebar HTML, and isolated /byok vault page parse cleanly without mixing thinking translation', () => {
@@ -481,6 +683,7 @@ test('Pool 4 prepay wallet stays isolated from free credits, accounts for auto-r
   assert.equal(prepay.bqCashSpentUsd, 4);
   assert.equal(prepay.realtimeRawUsd, 10);
   assert.equal(prepay.estimatedBalanceUsd, 14.49);
+  assert.equal(prepay.autoRechargeGuardLineUsd, 15);
   assert.equal(prepay.safeSpendableUsd, 0);
   assert.equal(prepay.autoRechargeRisk, true);
   assert.equal(prepay.autoRechargeCritical, false);
@@ -836,7 +1039,7 @@ test('computeDispatchBalanceAdvice enforces 15/45/75 Antigravity lines, 0% Codex
   assert.equal(advCdxZero?.level, 'agy');
   assert.equal(advCdxZero?.recommendedHeavy, 'agy');
 
-  // 7. Emergency line (<= 15% on either 5h or weekly): warns to switch to API/other mode before heavy work
+  // 7. Emergency line (<= 15% on either 5h or weekly): prioritize Vertex over Gemini API.
   const advEmergWithCdx = computeDispatchBalanceAdvice(
     { geminiWkPct: 60, gemini5hPct: 14, minGeminiPct: 14, geminiWkReset: isoInHours(96) },
     { available: true, resetPassed: false, minPct: 50, weeklyPct: 50, weekly: { resetsAtSec: secInHours(96) } },
@@ -844,7 +1047,7 @@ test('computeDispatchBalanceAdvice enforces 15/45/75 Antigravity lines, 0% Codex
   );
   assert.equal(advEmergWithCdx?.level, 'emergency');
   assert.equal(advEmergWithCdx?.recommendedHeavy, 'codex');
-  assert.match(advEmergWithCdx?.text || '', /15%.*API/);
+  assert.match(advEmergWithCdx?.text || '', /15%.*优先切至 GCP Vertex AI.*次选 Gemini API/);
 
   const advEmergNoCdx = computeDispatchBalanceAdvice(
     { geminiWkPct: 12, gemini5hPct: 40, minGeminiPct: 12, geminiWkReset: isoInHours(96) },
@@ -853,6 +1056,8 @@ test('computeDispatchBalanceAdvice enforces 15/45/75 Antigravity lines, 0% Codex
   );
   assert.equal(advEmergNoCdx?.level, 'emergency');
   assert.equal(advEmergNoCdx?.recommendedHeavy, 'api');
+  assert.equal(advEmergNoCdx.short, '紧急·优先切 Vertex');
+  assert.match(advEmergNoCdx.text, /优先切至 GCP Vertex AI.*次选 Gemini API/);
 
   // 8. Bottom-bar secondary quota popover applies light-red emergency tint to Gemini group at <= 15% (5h or weekly) and never Claude
   const lowView = toView({
@@ -864,7 +1069,7 @@ test('computeDispatchBalanceAdvice enforces 15/45/75 Antigravity lines, 0% Codex
   });
   assert.match(lowView.quotaHtml, /data-pool="gemini models" data-emergency="true"/);
   assert.match(lowView.quotaHtml, /dk-q-emergency-note/);
-  assert.match(lowView.quotaHtml, /切换到 API 或其他模式/);
+  assert.match(lowView.quotaHtml, /优先切至 GCP Vertex AI 赠金（次选 Gemini API 或其他模式）/);
   assert.doesNotMatch(lowView.quotaHtml, /data-pool="claude and gpt models" data-emergency="true"/);
 
   const okView = toView({

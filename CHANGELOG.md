@@ -4,6 +4,22 @@
 
 ---
 
+## v1.10.2-alter.2（2026-12-29）
+
+基于上游 `Lumidarin/agy-capsule` `v1.10.2`。
+
+### 动态赠金生命周期模型（告别自然月底清零误判）
+- **修正 Google Developer Program 月度开发者赠金为滚动有效期模型**：不再按自然月底清零重置，也不再弹出“距月底仅剩 X 天”的催办黄条与系统通知；支持按用户自定义单笔额度（如 `$10` / `$40` / `$100`）、滚动有效期（默认 `12` 个月，可配 `1–36` 月）、最早批次发放日/到期日或多批次 `monthlyGrants` 数组动态计算临期天数。
+- **试用赠金池置顶为 #1 优先燃尽目标**：浮窗与侧边栏均将「试用赠金池（仅 Vertex · 优先燃尽）」排在月度滚存池之前，独立按试用期到期日核算 `trialDailyTargetUsd`（默认关闭 `includeFutureMonthlyInTarget`，避免将后续月度赠金混入试用池日均压力），并提供可配置的 `trialUrgencyDays` / `monthlyUrgencyDays` 临期提醒阈值（默认 `14` 天）；无试用池（额度与余量均为 `0`）的用户自动隐藏试用卡并退回月度池展示。
+- **修复 BigQuery 跨月核销与折扣串账 Bug**：移除月度池的 `invMonth === currentMonth` 过滤与 `LIMIT 60` 截断，跨自然月持续扣减不丢账；`classifyCreditPool` 优先将 `type = DISCOUNT`（如限时 5 折促销）归入独立 `discount` 类别，不再污染试用赠金池消耗统计。
+
+### 三阶通道优先级与安全自动回退（Ultra → Vertex AI → Gemini API）
+- **升级 `Stop` 钩子归零自动切链路**：订阅额度归零且到达安全空闲断点时，严格按 **`订阅池 → GCP Vertex AI → Gemini Developer API (BYOK)`** 顺序接管；仅在 Vertex 不可用或受限、订阅未恢复、`autoFallbackToByok` 开启且自有预付余额护栏安全（未触及自动充值警戒线与低余额预警）时才允许回退 L3 Gemini API。
+- **统一全界面通道建议顺序与深浅主题对比度**：将 `≤15%` 紧急提示统一为「优先切至 GCP Vertex AI 赠金（次选 Gemini API 或其他模式）」，补齐深色浮窗标签对比度并修复试用余额归零时的旧 BYOK 确认残留；侧边栏设置新增月度/试用池额度、临期阈值、滚存月数与回退开关，递增 `PANEL_VERSION` 至 `198`。
+- **三条风控护栏完整保留**：Vertex 模式 `blockThirdPartyInVertex` 第三方模型硬拦截、`totalRemainingUsd` 外部账本护栏兼容口径，以及 Pool 4 自有预付余额 `$10` 门槛 + `$5` 缓冲保护线零破坏。
+
+---
+
 ## v1.10.2-alter.1（2026-12-26）
 
 基于上游 `Lumidarin/agy-capsule` `v1.10.2`。

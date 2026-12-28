@@ -20,6 +20,17 @@ export function isNativeGeminiModel(modelName) {
   return name.startsWith('gemini-') || name === 'gemini';
 }
 
+function canFallbackToByok(cfg, state) {
+  const keyId = String(state?.byok?.selectedKeyId || '').trim();
+  if (cfg.autoFallbackToByok !== true || !keyId) return { ok: false };
+  const prepay = state?.prepay;
+  if (prepay?.enabled === true) {
+    if (prepay.autoRechargeCritical || prepay.autoRechargeRisk || prepay.lowBalanceWarning) return { ok: false };
+    if (!(Number(state?.credits?.monthlyRemainingUsd || 0) > 0 || Number(prepay.safeSpendableUsd || 0) > 0)) return { ok: false };
+  }
+  return { ok: true, keyId, keyLabel: String(state.byok.selectedKeyLabel || '') };
+}
+
 export function evaluateHookEvent(input = {}, {
   env = process.env,
   config = null,
@@ -48,7 +59,7 @@ export function evaluateHookEvent(input = {}, {
           output: {
             injectSteps: [{
               errorMessage: {
-                userMessage: `【赠金领航已拦截】当前处于 GCP Vertex AI 赠金模式，禁止调用第三方模型「${modelName}」（第三方模型不走 $300 GCP 试用赠金，可能直接扣信用卡）。请改选 Google 原生 Gemini 模型（如 Gemini 4 Neon / Carbon / Hydrogen），或点击底栏胶囊切回订阅方案。`,
+                userMessage: `【赠金领航已拦截】当前处于 GCP Vertex AI 赠金模式，禁止调用第三方模型「${modelName}」（第三方模型不走 GCP 试用赠金，可能直接扣信用卡）。请改选 Google 原生 Gemini 模型（如 Gemini 4 Neon / Carbon / Hydrogen），或点击底栏胶囊切回订阅方案。`,
               },
             }],
             terminationBehavior: 'terminate',
@@ -86,8 +97,8 @@ export function evaluateHookEvent(input = {}, {
             const label = groupKey === '3p' ? 'Claude/GPT' : 'Gemini';
             const planShort = state?.plan?.shortName || '订阅';
             const msg = tier === 0
-              ? `[Quota Pilot] ${planShort} ${label} 额度已归零 (5h ${p5 ?? '--'}% / 周 ${pw ?? '--'}%)，请点击底栏胶囊切入 GCP Vertex 赠金模式。`
-              : `[Quota Pilot] ${planShort} ${label} 剩余额度偏低 (${minPct}%：5h ${p5 ?? '--'}% / 周 ${pw ?? '--'}%)，可随时通过底栏胶囊切入 Vertex 赠金。`;
+              ? `[Quota Pilot] ${planShort} ${label} 额度已归零 (5h ${p5 ?? '--'}% / 周 ${pw ?? '--'}%)，请点击底栏胶囊优先切入 GCP Vertex AI 赠金模式。`
+              : `[Quota Pilot] ${planShort} ${label} 剩余额度偏低 (${minPct}%：5h ${p5 ?? '--'}% / 周 ${pw ?? '--'}%)，建议通过底栏胶囊优先切入 GCP Vertex AI 赠金模式。`;
             return {
               output: {
                 injectSteps: [{
@@ -109,20 +120,24 @@ export function evaluateHookEvent(input = {}, {
 
   if (hookEvent === 'Stop') {
     const sideEffects = [];
-    if (!inVertex && !inByok && cfg.enabled && cfg.autoSwitchOnZero && input?.fullyIdle === true) {
+    const cooledDown = (now - nextMemo.lastAutoSwitchAt) > 60_000;
+    if (!inByok && cfg.enabled && cfg.autoSwitchOnZero && input?.fullyIdle === true && cooledDown) {
       const errorHit = input?.terminationReason === 'ERROR' && QUOTA_ERROR_RE.test(String(input?.error || ''));
       const freshUltra = state?.ultra?.available && state?.ultra?.observedAt && (now - Number(state.ultra.observedAt) < 15 * 60 * 1000);
-      const zeroHit = freshUltra && typeof state?.ultra?.minGeminiPct === 'number' && state.ultra.minGeminiPct <= 0;
-      const cooledDown = (now - nextMemo.lastAutoSwitchAt) > 60_000;
+      const pct = freshUltra && typeof state.ultra.minGeminiPct === 'number' ? state.ultra.minGeminiPct : null;
+      const zeroHit = pct !== null && pct <= 0;
       const creditsSafe = !state?.credits?.cashAlert && !state?.credits?.belowSafetyFloor;
-      const hasSa = Boolean(cfg.credentialsPath && existsSync(cfg.credentialsPath));
-      if ((errorHit || zeroHit) && cooledDown && creditsSafe && hasSa) {
-        nextMemo.lastAutoSwitchAt = now;
-        sideEffects.push({
-          type: 'autoSwitchVertex',
-          credentialsPath: cfg.credentialsPath,
-          delayMs: Math.max(1, Number(cfg.countdownSec || 5)) * 1000,
-        });
+      if (errorHit || (inVertex ? !creditsSafe : zeroHit)) {
+        const delayMs = cfg.countdownSec * 1000;
+        if (!inVertex && creditsSafe && cfg.credentialsPath && existsSync(cfg.credentialsPath)) {
+          sideEffects.push({ type: 'autoSwitchVertex', credentialsPath: cfg.credentialsPath, delayMs });
+        } else if (inVertex && pct !== null && pct > 0) {
+          sideEffects.push({ type: 'autoSwitchUltra', delayMs });
+        } else {
+          const { ok, keyId, keyLabel } = canFallbackToByok(cfg, state);
+          if (ok) sideEffects.push({ type: 'autoSwitchByok', keyId, keyLabel, delayMs });
+        }
+        if (sideEffects.length) nextMemo.lastAutoSwitchAt = now;
       }
     }
     return { output: { decision: 'allow' }, memo: nextMemo, sideEffects };
@@ -152,6 +167,12 @@ export async function runHookCli() {
     if (fx.type === 'autoSwitchVertex') {
       sendWindowsNotification('订阅额度归零 · 自动切入 Vertex 赠金', `${Math.round(fx.delayMs / 1000)} 秒后将自动无黑框重启并切入 GCP Vertex AI 模式。`);
       launchDetachedRelaunch({ mode: 'vertex', credentialsPath: fx.credentialsPath, delayMs: fx.delayMs });
+    } else if (fx.type === 'autoSwitchByok') {
+      sendWindowsNotification('Vertex 不可用 · 自动回退 Gemini API', `${Math.round(fx.delayMs / 1000)} 秒后将自动无黑框重启并回退至 Gemini Developer API（${fx.keyLabel || '默认密钥'}），继续消耗滚存赠金。`);
+      launchDetachedRelaunch({ mode: 'byok', keyId: fx.keyId, delayMs: fx.delayMs });
+    } else if (fx.type === 'autoSwitchUltra') {
+      sendWindowsNotification('Vertex 赠金受限 · 自动切回订阅池', `${Math.round(fx.delayMs / 1000)} 秒后将自动无黑框重启并切回订阅方案。`);
+      launchDetachedRelaunch({ mode: 'ultra', delayMs: fx.delayMs });
     }
   }
   process.stdout.write(JSON.stringify(output));

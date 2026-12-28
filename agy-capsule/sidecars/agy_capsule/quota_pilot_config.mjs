@@ -13,20 +13,27 @@ export const DEFAULT_PILOT_CONFIG = Object.freeze({
   datasetId: 'billing_export',
   location: 'global',
   credentialsPath: '',
-  // Monthly recurring benefit pool (e.g. $40/mo Google Developer Program credit)
+  // Rolling Google Developer Program credits
   monthlyPoolLimitUsd: 40,
   monthlyBaselineRemainingUsd: 40,
   monthlyBaselineDate: '', // YYYY-MM-DD (local date when baseline was recorded)
-  // 90-day GCP Free Credit pool (e.g. $300 Vertex AI eligible credit)
+  monthlyRolloverMonths: 12,
+  monthlyGrantDate: '',
+  monthlyGrantExpiryDate: '',
+  monthlyGrants: [],
+  monthlyUrgencyDays: 14,
+  // GCP trial credits
   trialPoolLimitUsd: 300,
   trialBaselineRemainingUsd: 300,
   trialStartDate: '',      // YYYY-MM-DD
   trialExpiryDate: '',     // YYYY-MM-DD
-  includeFutureMonthlyInTarget: true,
+  trialUrgencyDays: 14,
+  includeFutureMonthlyInTarget: false,
   // Guardrails & automation
   safetyFloorUsd: 5,
   warnThresholdPct: 20,
   autoSwitchOnZero: false,
+  autoFallbackToByok: true,
   countdownSec: 5,
   toastNotifications: true,
   blockThirdPartyInVertex: true,
@@ -48,9 +55,11 @@ function cleanStr(v, max = 260) {
   return v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max);
 }
 
-function cleanDate(v) {
+export function cleanDate(v) {
   const s = cleanStr(v, 20);
-  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return '';
+  const ms = Date.parse(s);
+  return Number.isFinite(ms) && new Date(ms).toISOString().startsWith(s) ? s : '';
 }
 
 function clampNum(v, min, max, fallback) {
@@ -71,14 +80,29 @@ export function normalizePilotConfig(raw = {}) {
     monthlyPoolLimitUsd: clampNum(r.monthlyPoolLimitUsd, 0, 10000, DEFAULT_PILOT_CONFIG.monthlyPoolLimitUsd),
     monthlyBaselineRemainingUsd: clampNum(r.monthlyBaselineRemainingUsd, 0, 10000, DEFAULT_PILOT_CONFIG.monthlyBaselineRemainingUsd),
     monthlyBaselineDate: cleanDate(r.monthlyBaselineDate),
+    monthlyRolloverMonths: Math.round(clampNum(r.monthlyRolloverMonths, 1, 36, DEFAULT_PILOT_CONFIG.monthlyRolloverMonths)),
+    monthlyGrantDate: cleanDate(r.monthlyGrantDate),
+    monthlyGrantExpiryDate: cleanDate(r.monthlyGrantExpiryDate),
+    monthlyGrants: (Array.isArray(r.monthlyGrants) ? r.monthlyGrants : [])
+      .map(g => ({
+        label: cleanStr(g?.label, 48),
+        amountUsd: clampNum(g?.amountUsd, 0, 10000, 0),
+        grantDate: cleanDate(g?.grantDate),
+        expiryDate: cleanDate(g?.expiryDate),
+      }))
+      .filter(g => g.grantDate || g.expiryDate || g.amountUsd > 0)
+      .slice(0, 24),
+    monthlyUrgencyDays: Math.round(clampNum(r.monthlyUrgencyDays, 1, 90, DEFAULT_PILOT_CONFIG.monthlyUrgencyDays)),
     trialPoolLimitUsd: clampNum(r.trialPoolLimitUsd, 0, 100000, DEFAULT_PILOT_CONFIG.trialPoolLimitUsd),
     trialBaselineRemainingUsd: clampNum(r.trialBaselineRemainingUsd, 0, 100000, DEFAULT_PILOT_CONFIG.trialBaselineRemainingUsd),
     trialStartDate: cleanDate(r.trialStartDate),
     trialExpiryDate: cleanDate(r.trialExpiryDate),
-    includeFutureMonthlyInTarget: r.includeFutureMonthlyInTarget !== false,
+    trialUrgencyDays: Math.round(clampNum(r.trialUrgencyDays, 1, 90, DEFAULT_PILOT_CONFIG.trialUrgencyDays)),
+    includeFutureMonthlyInTarget: r.includeFutureMonthlyInTarget === true,
     safetyFloorUsd: clampNum(r.safetyFloorUsd, 0, 500, DEFAULT_PILOT_CONFIG.safetyFloorUsd),
     warnThresholdPct: Math.round(clampNum(r.warnThresholdPct, 1, 50, DEFAULT_PILOT_CONFIG.warnThresholdPct)),
     autoSwitchOnZero: r.autoSwitchOnZero === true,
+    autoFallbackToByok: r.autoFallbackToByok !== false,
     countdownSec: Math.round(clampNum(r.countdownSec, 0, 15, DEFAULT_PILOT_CONFIG.countdownSec)),
     toastNotifications: r.toastNotifications !== false,
     blockThirdPartyInVertex: r.blockThirdPartyInVertex !== false,

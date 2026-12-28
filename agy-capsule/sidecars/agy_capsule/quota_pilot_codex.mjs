@@ -561,8 +561,8 @@ export function computeDispatchBalanceAdvice(ultra, codex, nowMs = Date.now()) {
     return {
       level: 'emergency',
       recommendedHeavy: 'api',
-      short: '紧急·切 API/Vertex',
-      text: `反重力已跌破 ${AGY_EMERGENCY_PCT}% 紧急线（${agyPair}），执行重工程前建议切换到 API 或其他模式以确保工程连续性`,
+      short: '紧急·优先切 Vertex',
+      text: `反重力已跌破 ${AGY_EMERGENCY_PCT}% 紧急线（${agyPair}），执行重工程前建议优先切至 GCP Vertex AI 赠金（次选 Gemini API 或其他模式）`,
       metrics,
     };
   }
@@ -573,8 +573,8 @@ export function computeDispatchBalanceAdvice(ultra, codex, nowMs = Date.now()) {
       return {
         level: 'emergency',
         recommendedHeavy: 'api',
-        short: '紧急·切 API/Vertex',
-        text: `反重力已低于 ${AGY_EMERGENCY_PCT}% 紧急线（${agyPair}）且 Codex 已归零${resetCreditNote}，重工程前建议切换到 API 或其他模式确保连续性`,
+        short: '紧急·优先切 Vertex',
+        text: `反重力已低于 ${AGY_EMERGENCY_PCT}% 紧急线（${agyPair}）且 Codex 已归零${resetCreditNote}，执行重工程前建议优先切至 GCP Vertex AI 赠金（次选 Gemini API 或其他模式）`,
         metrics,
       };
     }
@@ -582,7 +582,7 @@ export function computeDispatchBalanceAdvice(ultra, codex, nowMs = Date.now()) {
       level: 'emergency',
       recommendedHeavy: 'codex',
       short: '反重力紧急·强走 Codex',
-      text: `反重力低于 ${AGY_EMERGENCY_PCT}% 紧急线（${agyPair}），重工程强走 Codex（${cdxPart}，可用至 0%）；重工程前建议考虑切 API 或其他模式确保连续性`,
+      text: `反重力低于 ${AGY_EMERGENCY_PCT}% 紧急线（${agyPair}），重工程强走 Codex（${cdxPart}，可用至 0%）；执行重工程前建议优先切至 GCP Vertex AI 赠金（次选 Gemini API 或其他模式）`,
       metrics,
     };
   }

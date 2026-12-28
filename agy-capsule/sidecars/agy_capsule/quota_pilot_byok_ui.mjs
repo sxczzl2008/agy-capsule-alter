@@ -200,7 +200,7 @@ export function createByokVaultHtml() {
       <div class="stat-box" data-route="vertex">
         <div class="stat-k"><span>免费赠金总余量</span><span class="rtag rtag--vertex">Vertex / API</span></div>
         <div class="stat-v" id="stat-vertex">--</div>
-        <div class="stat-s" id="stat-vertex-sub">月度 $40(通用) + 90天 $300(仅Vertex)</div>
+        <div class="stat-s" id="stat-vertex-sub">试用赠金（仅 Vertex）+ 月度滚存赠金</div>
       </div>
       <div class="stat-box" data-route="byok">
         <div class="stat-k"><span>自有预付余额</span><span class="rtag rtag--byok">Gemini API</span></div>
@@ -216,7 +216,7 @@ export function createByokVaultHtml() {
       </button>
       <button type="button" class="route-btn" id="route-vertex" data-route="vertex" data-active="false">
         <span class="route-name"><span>L2 Vertex 赠金</span><span class="route-tag" id="tag-vertex">切换</span></span>
-        <span class="route-desc">走 GCP ADC 服务账号，优先消耗每月 $40 与 90 天 $300 赠金</span>
+        <span class="route-desc" id="vertex-desc">走 GCP ADC 服务账号</span>
       </button>
       <button type="button" class="route-btn" id="route-byok" data-route="byok" data-active="false">
         <span class="route-name"><span>L3 Gemini API</span><span class="route-tag" id="tag-byok">切换</span></span>
@@ -277,7 +277,7 @@ export function createByokVaultHtml() {
     </div>
 
     <div class="row" style="justify-content:space-between;">
-      <label class="chk"><input id="pp-enabled" type="checkbox" /> 启用自有预付余额独立监管（严格区分于 $40 / $300 免费赠金）</label>
+      <label class="chk"><input id="pp-enabled" type="checkbox" /> 启用自有预付余额独立监管（严格区分于免费赠金）</label>
       <label class="chk"><input id="pp-auto" type="checkbox" /> 结算账号已开启「欠额自动充值」</label>
     </div>
 
@@ -454,7 +454,7 @@ export function createByokVaultHtml() {
     const ultraMin = st?.ultra?.minGeminiPct;
     const hasUltra = st?.ultra?.available && typeof ultraMin === 'number' && ultraMin > 0;
     const creditTotal = Number(st?.credits?.totalRemainingUsd) || 0;
-    const floor = Number(st?.credits?.safetyFloorUsd) || 5;
+    const floor = Number(st?.credits?.safetyFloorUsd ?? 5);
     const hasVertex = Boolean(st?.configured && st?.credentialsExist && creditTotal > floor && !st?.credits?.cashAlert);
     const parts = [];
     if (hasUltra) parts.push(planShort + ' 剩余 ' + ultraMin + '%');
@@ -504,9 +504,11 @@ export function createByokVaultHtml() {
 
     const c = st.credits || {};
     const p = st.prepay || {};
+    const showTrial = c.trialPoolLimitUsd > 0 || c.trialRemainingUsd > 0;
+    $('vertex-desc').textContent = '走 GCP ADC 服务账号，' + (showTrial ? '优先消耗试用赠金' : '可用月度滚存赠金');
     $('stat-vertex').textContent = st.configured ? fmtUsd(c.totalRemainingUsd) : '未配置';
     $('stat-vertex-sub').textContent = st.configured
-      ? ('本月 ' + fmtUsd(c.monthlyRemainingUsd) + ' + 90天 ' + fmtUsd(c.trialRemainingUsd))
+      ? ((showTrial ? '试用 ' + fmtUsd(c.trialRemainingUsd) + ' + ' : '') + '月度滚存 ' + fmtUsd(c.monthlyRemainingUsd))
       : '可在「赠金领航」设置 GCP 服务账号';
 
     $('stat-prepay').textContent = p.enabled
@@ -616,7 +618,8 @@ export function createByokVaultHtml() {
     }
     const reason = needsByokGuard(latestState);
     bar.hidden = false;
-    $('confirm-text').textContent = '提醒：当前 ' + reason + '，切入 L3 Gemini API 将按个人 AI Studio API 计费。确认使用「' + pendingConfirm.label + '」重启切换吗？';
+    const trial = latestState.credits?.trialRemainingUsd > 0 ? '90天试用赠金（仅 Vertex，优先燃尽）。' : '';
+    $('confirm-text').textContent = '提醒：当前 ' + reason + '。' + trial + 'L3 Gemini API 可用月度滚存赠金（跨通道备用），超出后按个人 AI Studio API 计费。确认使用「' + pendingConfirm.label + '」重启切换吗？';
   }
 
   function escapeHtml(s) {
