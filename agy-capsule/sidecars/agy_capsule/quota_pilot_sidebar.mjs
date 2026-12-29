@@ -47,6 +47,8 @@ export const QUOTA_PILOT_SIDEBAR_CSS = `
     .qp-btn-sub:hover { background: color-mix(in srgb, var(--foreground, #ebebeb) 8%, transparent); }
     .qp-msg { margin-top: 6px; font-size: 11.5px; color: var(--muted-foreground, #8e8e93); white-space: pre-wrap; word-break: break-word; }
     .qp-msg[data-err="true"] { color: #f87171; }
+    .qp-note { margin-top: 5px; font-size: 11px; color: var(--muted-foreground, #8e8e93); line-height: 1.4; }
+    .qp-note[hidden] { display: none; }
     .qp-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; margin-top: 6px; }
     .qp-field { display: flex; flex-direction: column; gap: 3px; }
     .qp-field label { font-size: 11px; color: var(--muted-foreground, #8e8e93); }
@@ -65,7 +67,7 @@ export const QUOTA_PILOT_SIDEBAR_STATS_HTML = `
         <div class="qp-head">
           <span class="qp-title">⚡ 赠金领航 <span class="qp-badge" id="qp-mode-badge" data-mode="ultra">L1 订阅方案</span></span>
           <div class="qp-actions">
-            <button type="button" class="qp-btn-sub" id="qp-btn-refresh">刷新</button>
+            <button type="button" class="qp-btn-sub" id="qp-btn-refresh" title="立即拉取订阅/Codex实时额度并同步BigQuery官方账单（美元池依赖官方出账，未出账前刷新余额不变）">刷新</button>
             <button type="button" class="qp-btn-sub" id="qp-btn-diag">环境体检</button>
           </div>
         </div>
@@ -110,6 +112,7 @@ export const QUOTA_PILOT_SIDEBAR_STATS_HTML = `
           <button type="button" class="qp-btn-sub" id="qp-btn-cancel" hidden>取消倒计时</button>
           <span class="qp-box-s" id="qp-s-bq" style="margin-left:auto">BigQuery: --</span>
         </div>
+        <div class="qp-note" id="qp-s-bq-note" hidden></div>
         <div class="qp-msg" id="qp-stats-msg"></div>
       </section>
 `;
@@ -308,17 +311,52 @@ export const QUOTA_PILOT_SIDEBAR_SCRIPT = `
             const safeTxt = p.autoRechargeEnabled
               ? ('安全可花 ' + fmtUsd(p.safeSpendableUsd) + ' · 门槛 ' + fmtUsd(p.autoRechargeThresholdUsd) + '+缓冲 ' + fmtUsd(p.lagBufferUsd))
               : ('缓冲垫 ' + fmtUsd(p.lagBufferUsd));
-            $('qp-s-prepay').textContent = safeTxt + ' · 全盘 ' + fmtUsd(p.totalPortfolioUsd);
+            const expTxt = typeof p.daysToExpiry === 'number' ? (' · 充值1年效期剩 ' + p.daysToExpiry + ' 天') : '';
+            $('qp-s-prepay').textContent = safeTxt + expTxt + ' · 全盘 ' + fmtUsd(p.totalPortfolioUsd);
           } else {
             $('qp-s-prepay').textContent = '在「Gemini API 密钥」面板录入与校准';
           }
         }
+        const parseBqTs = (raw) => {
+          if (!raw) return 0;
+          const s = String(raw).trim();
+          if (!s) return 0;
+          let ms = Date.parse(s);
+          if (!Number.isFinite(ms)) ms = Date.parse(s.replace(' ', 'T').replace(/\s*UTC$/i, 'Z'));
+          return Number.isFinite(ms) && ms > 0 ? ms : 0;
+        };
+        const fmtBqCutoff = (raw) => {
+          const ms = parseBqTs(raw);
+          if (!ms) return '';
+          const d = new Date(ms);
+          const pad = (v) => String(v).padStart(2, '0');
+          return pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+        };
         const bq = st.bq || {};
-        const bqLabel = bq.status === 'ok' ? ('BigQuery 已对账' + (c.cashAlert ? ' · 现金红警!' : ''))
+        const bqLagMs = parseBqTs(bq.latestUsageEnd);
+        const bqLagH = typeof bq.dataLagHours === 'number' && Number.isFinite(bq.dataLagHours)
+          ? bq.dataLagHours
+          : (typeof p.dataLagHours === 'number' && Number.isFinite(p.dataLagHours)
+            ? p.dataLagHours
+            : (bqLagMs > 0 ? Math.max(0, Math.round(((Date.now() - bqLagMs) / 3_600_000) * 10) / 10) : null));
+        const bqCutoff = fmtBqCutoff(bq.latestUsageEnd);
+        const bqOkLabel = bqLagH !== null
+          ? ('BigQuery 滞后约 ' + bqLagH + 'h' + (bqCutoff ? ('（入账至 ' + bqCutoff + '）') : ''))
+          : 'BigQuery 已同步';
+        const bqLabel = bq.status === 'ok' ? (bqOkLabel + (c.cashAlert ? ' · 现金红警!' : ''))
           : bq.status === 'awaiting_table' ? 'BigQuery 已连通（待首表）'
           : bq.status === 'unconfigured' ? 'BigQuery 未配置'
           : bq.status === 'error' ? ('BigQuery 错误') : 'BigQuery 连接中…';
         if ($('qp-s-bq')) $('qp-s-bq').textContent = bqLabel;
+        const bqNoteEl = $('qp-s-bq-note');
+        if (bqNoteEl) {
+          const showLagNote = Boolean(st.configured || p.enabled);
+          bqNoteEl.hidden = !showLagNote;
+          if (showLagNote) {
+            const cutoffSeg = bq.status === 'ok' && bqCutoff ? ('最新入账至 ' + bqCutoff + '，') : '';
+            bqNoteEl.textContent = '⏱ 美元余额依赖 GCP 官方 BigQuery 账单（' + cutoffSeg + '通常存在数小时至 24h 统计延迟）；点「刷新」仅同步官方已出账数据，官方未更新前余额不会变化。';
+          }
+        }
 
         const sw = st.switchState || {};
         const byok = st.byok || {};

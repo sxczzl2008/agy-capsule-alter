@@ -7,6 +7,7 @@ import { buildVertexGuidePrompt, createPilotConfigStore, DEFAULT_PILOT_CONFIG, n
 import {
   addMonthsYmd,
   classifyCreditPool,
+  computeBqDataLagHours,
   computeCreditSummary,
   computePrepaySummary,
   estimateGeminiApiCostUsd,
@@ -1387,4 +1388,72 @@ test('QUOTA_PILOT_CSS uses adaptive light-dark high-contrast alert/status/toggle
   assert.match(QUOTA_PILOT_CSS, /\.dk-pilot-toggle\[data-active="true"\][^}]*color:\s*light-dark\(#0f766e,\s*#2dd4bf\)/);
   assert.doesNotMatch(QUOTA_PILOT_CSS, /(?:^|\n)\s*\.dk-pilot-pop\s*\{[^}]*color-scheme:\s*dark/i);
   assert.doesNotMatch(QUOTA_PILOT_CSS, /color:\s*#(fde047|fca5a5|93c5fd|2dd4bf)\s*;/i);
+});
+
+test('BigQuery billing lag hours and official delay explanations surface across backend, popover, sidebar, and /byok UI', () => {
+  const nowTs = Date.UTC(2026, 11, 29, 4, 12, 0);
+  assert.equal(computeBqDataLagHours({ latestUsageEnd: '2026-12-28 21:00:00+00' }, nowTs), 7.2);
+  assert.equal(computeBqDataLagHours({ latestUsageEnd: '2026-12-28 21:00:00 UTC' }, nowTs), 7.2);
+  assert.equal(computeBqDataLagHours({ latestUsageEnd: '2026-12-28T21:00:00Z' }, nowTs), 7.2);
+  assert.equal(computeBqDataLagHours({ latestUsageEnd: '' }, nowTs), null);
+  assert.equal(computeBqDataLagHours(null, nowTs), null);
+
+  // Popover rendering checks
+  const fields = Object.fromEntries([...QUOTA_PILOT_HTML.matchAll(/data-pilot="([^"]+)"/g)]
+    .map(([, key]) => [key, { dataset: {}, setAttribute() {} }]));
+  const grp = { dataset: {}, querySelector: selector => fields[selector.split('"')[1]] };
+  const root = { querySelector: () => grp };
+
+  renderQuotaPilotUi(root, { configured: false, prepay: { enabled: false }, bq: { status: 'unconfigured' } });
+  assert.equal(fields.bqLagNote.hidden, true);
+
+  renderQuotaPilotUi(root, {
+    configured: true,
+    bq: { status: 'ok', table: 'gcp_billing_export_v1_demo', latestUsageEnd: '2026-12-28 21:00:00+00', dataLagHours: 7.2 },
+    credits: { trialPoolLimitUsd: 300, trialRemainingUsd: 293.66, monthlyPoolLimitUsd: 40, monthlyRemainingUsd: 18.63 },
+    prepay: {
+      enabled: true,
+      estimatedBalanceUsd: 28.49,
+      baselineBalanceUsd: 28.49,
+      lastTopupAmountUsd: 50,
+      autoRechargeEnabled: true,
+      autoRechargeThresholdUsd: 10,
+      lagBufferUsd: 5,
+      safeSpendableUsd: 13.49,
+      expiryDate: '2027-11-16',
+      daysToExpiry: 322,
+    },
+  });
+  assert.equal(fields.bqText.textContent, 'BigQuery 滞后约 7.2h');
+  assert.equal(fields.bqLagNote.hidden, false);
+  assert.match(fields.bqLagNote.textContent, /官方账单入账至/);
+  assert.match(fields.bqLagNote.textContent, /统计延迟/);
+  assert.match(fields.bqLagNote.textContent, /刷新仅同步官方已出账数据/);
+  assert.match(fields.prepayMeta.textContent, /充值1年效期 · 剩 322 天/);
+  assert.match(fields.prepayMeta.title, /2027-11-16/);
+
+  // Sidebar rendering checks
+  const mkEl = () => ({ dataset: {}, addEventListener() {}, focus() {} });
+  const sbFields = Object.fromEntries([...UI_HTML.matchAll(/id="(qp-[^"]+)"/g)].map(([, key]) => [key, mkEl()]));
+  const sbWindow = {};
+  const initSb = new Function('document', 'window', 'navigator', 'setTimeout', QUOTA_PILOT_SIDEBAR_SCRIPT);
+  initSb({ getElementById: id => sbFields[id], querySelectorAll: () => [] }, sbWindow, {}, () => {});
+
+  sbWindow.__agyQuotaPilotSync({ configured: false, prepay: { enabled: false }, bq: { status: 'unconfigured' } }, null);
+  assert.equal(sbFields['qp-s-bq-note'].hidden, true);
+
+  sbWindow.__agyQuotaPilotSync({
+    configured: true,
+    bq: { status: 'ok', latestUsageEnd: '2026-12-28 21:00:00+00', dataLagHours: 7.2 },
+    credits: { trialPoolLimitUsd: 300, trialRemainingUsd: 293.66, monthlyRemainingUsd: 18.63 },
+    prepay: { enabled: true, estimatedBalanceUsd: 28.49, safeSpendableUsd: 13.49, autoRechargeEnabled: true, autoRechargeThresholdUsd: 10, lagBufferUsd: 5, totalPortfolioUsd: 340.78, daysToExpiry: 322 },
+  }, null);
+  assert.match(sbFields['qp-s-bq'].textContent, /BigQuery 滞后约 7\.2h/);
+  assert.equal(sbFields['qp-s-bq-note'].hidden, false);
+  assert.match(sbFields['qp-s-bq-note'].textContent, /官方 BigQuery 账单.*统计延迟.*刷新.*官方已出账数据/);
+  assert.match(sbFields['qp-s-prepay'].textContent, /充值1年效期剩 322 天/);
+
+  // /byok page copy checks
+  assert.match(BYOK_UI_HTML, /官方预付充值日起1年有效，留空不显示/);
+  assert.match(BYOK_UI_HTML, /刷新仅同步官方已出账数据/);
 });

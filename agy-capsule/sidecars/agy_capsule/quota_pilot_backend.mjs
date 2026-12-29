@@ -10,6 +10,7 @@ import {
   readJsonSafe,
 } from './quota_pilot_config.mjs';
 import {
+  computeBqDataLagHours,
   computeCreditSummary,
   computePrepaySummary,
   createServiceAccountTokenProvider,
@@ -356,6 +357,9 @@ export function createQuotaPilotBackend({
     const configured = Boolean(config.projectId && config.credentialsPath);
     const credentialsExist = Boolean(config.credentialsPath && existsSync(config.credentialsPath));
     const byok = buildByokSummary();
+    const bq = bqObs
+      ? { ...bqObs, dataLagHours: computeBqDataLagHours(bqObs, ts) }
+      : { status: configured ? 'pending' : 'unconfigured', dataLagHours: null };
     return {
       enabled: config.enabled,
       activeMode,
@@ -369,7 +373,7 @@ export function createQuotaPilotBackend({
       prepay,
       prepayRealtimeLedger,
       byok,
-      bq: bqObs || { status: configured ? 'pending' : 'unconfigured' },
+      bq,
       switchState: { ...switchState },
       configSummary: {
         projectId: config.projectId,
@@ -1007,6 +1011,7 @@ export function createQuotaPilotBackend({
         status: state.bq?.status || 'pending',
         table: state.bq?.table || '',
         latestUsageEnd: state.bq?.latestUsageEnd || '',
+        dataLagHours: state.bq?.dataLagHours ?? null,
         queriedAt: state.bq?.queriedAt || 0,
         message: state.bq?.status === 'error' ? (state.bq?.message || '') : '',
       },

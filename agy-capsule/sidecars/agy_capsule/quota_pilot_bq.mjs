@@ -267,6 +267,24 @@ export function estimateGeminiApiCostUsd({
   return Math.round(usd * 10000) / 10000;
 }
 
+function parseBqTimestampMs(raw) {
+  if (!raw) return 0;
+  let s = String(raw).trim();
+  if (!s) return 0;
+  let ms = Date.parse(s);
+  if (!Number.isFinite(ms)) {
+    s = s.replace(' ', 'T').replace(/\s*UTC$/i, 'Z');
+    ms = Date.parse(s);
+  }
+  return Number.isFinite(ms) && ms > 0 ? ms : 0;
+}
+
+export function computeBqDataLagHours(bqObs, nowTs = Date.now()) {
+  const validBqLatestMs = parseBqTimestampMs(bqObs?.latestUsageEnd);
+  if (validBqLatestMs <= 0) return null;
+  return Math.max(0, Math.round(((nowTs - validBqLatestMs) / 3_600_000) * 10) / 10);
+}
+
 export function computePrepaySummary(config, credits, bqObs = null, realtimeLedger = [], { activeMode = 'ultra', nowTs = Date.now() } = {}) {
   const enabled = config.prepayEnabled === true;
   const baselineBalanceUsd = round2(Math.max(0, Number(config.prepayBaselineBalanceUsd || 0)));
@@ -287,8 +305,7 @@ export function computePrepaySummary(config, credits, bqObs = null, realtimeLedg
   }
 
   // Only sum local BYOK realtime estimates strictly AFTER both calibration time and latest BigQuery usage_end_time.
-  const bqLatestMs = bqObs?.latestUsageEnd ? Date.parse(String(bqObs.latestUsageEnd)) : 0;
-  const validBqLatestMs = Number.isFinite(bqLatestMs) && bqLatestMs > 0 ? bqLatestMs : 0;
+  const validBqLatestMs = parseBqTimestampMs(bqObs?.latestUsageEnd);
   const cutoffMs = Math.max(Number(config.prepayBaselineAt || 0), validBqLatestMs);
 
   let realtimeRawUsd = 0;
@@ -320,10 +337,7 @@ export function computePrepaySummary(config, credits, bqObs = null, realtimeLedg
   }
 
   // BigQuery data freshness / backend delay visibility
-  let dataLagHours = null;
-  if (validBqLatestMs > 0) {
-    dataLagHours = Math.max(0, Math.round(((nowTs - validBqLatestMs) / 3_600_000) * 10) / 10);
-  }
+  const dataLagHours = computeBqDataLagHours(bqObs, nowTs);
   const bqQueriedAgeH = bqObs?.queriedAt ? Math.max(0, (nowTs - Number(bqObs.queriedAt)) / 3_600_000) : null;
   const dataStaleWarning = enabled && (
     bqObs?.status === 'error'

@@ -132,6 +132,8 @@ export const QUOTA_PILOT_CSS = `
   .dk-pilot-tag[data-route="codex"] { background: color-mix(in srgb, #7c3aed 13%, transparent); color: #7c3aed; }
   .dk-pilot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; line-height: 1.45; }
   .dk-pilot-muted { opacity: .84; font-size: 10.5px; }
+  .dk-pilot-note { opacity: .76; font-size: 10px; line-height: 1.38; margin-top: 3px; white-space: normal; }
+  .dk-pilot-note[hidden] { display: none; }
   .dk-pilot-bar { height: 5px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, currentColor 12%, transparent); margin: 4px 0; }
   .dk-pilot-bar > i { display: block; height: 100%; border-radius: 999px; background: #0d9488; transition: width .2s ease; }
   .dk-pilot-bar[data-pool="sub"] > i { background: #2563eb; }
@@ -190,7 +192,7 @@ export const QUOTA_PILOT_HTML = `
           <div class="dk-panel-content">
             <div class="dk-pilot-head">
               <span class="dk-pilot-badge" data-pilot="modeBadge" data-mode="ultra">L1 Google 订阅方案</span>
-              <button type="button" class="dk-pilot-refresh" data-pilot="refreshBtn">刷新</button>
+              <button type="button" class="dk-pilot-refresh" data-pilot="refreshBtn" title="立即拉取订阅/Codex实时额度并同步BigQuery官方账单（美元池依赖官方出账，未出账前刷新余额不变）">刷新</button>
             </div>
             <div class="dk-pilot-pool" data-pilot="subSec" data-route="ultra" data-usable="true">
               <div class="dk-pilot-row"><span class="dk-pilot-name"><span data-pilot="subTitle">订阅额度</span><span class="dk-pilot-tag" data-route="ultra" data-pilot="subTag">仅订阅</span></span><b data-pilot="ultraText">--</b></div>
@@ -227,6 +229,7 @@ export const QUOTA_PILOT_HTML = `
             </div>
             <div class="dk-pilot-sec" style="margin-top:6px">
               <div class="dk-pilot-row"><span class="dk-pilot-muted" data-pilot="bqText">BigQuery 未配置</span><span class="dk-pilot-muted" data-pilot="guardText">防呆拦截: 开</span></div>
+              <div class="dk-pilot-note" data-pilot="bqLagNote" hidden></div>
               <div class="dk-pilot-row" style="margin-top:3px"><span class="dk-pilot-muted" data-pilot="byokText">Gemini API 保险箱：未录入</span></div>
             </div>
             <div class="dk-pilot-alert" data-pilot="alertBox" hidden></div>
@@ -344,6 +347,27 @@ export function renderQuotaPilotUi(root, state, isChild) {
     const remM = mins % 60;
     if (hrs < 24) return `${hrs}h${remM ? remM + 'm' : ''}后重置`;
     return `${Math.floor(hrs / 24)}d${hrs % 24}h后重置`;
+  };
+  const parseBqTs = (raw) => {
+    if (!raw) return 0;
+    const s = String(raw).trim();
+    if (!s) return 0;
+    let ms = Date.parse(s);
+    if (!Number.isFinite(ms)) ms = Date.parse(s.replace(' ', 'T').replace(/\s*UTC$/i, 'Z'));
+    return Number.isFinite(ms) && ms > 0 ? ms : 0;
+  };
+  const fmtBqCutoff = (raw) => {
+    const ms = parseBqTs(raw);
+    if (!ms) return '';
+    const d = new Date(ms);
+    const pad = (v) => String(v).padStart(2, '0');
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+  const resolveBqLagH = (bqObj, prepayObj) => {
+    if (typeof bqObj?.dataLagHours === 'number' && Number.isFinite(bqObj.dataLagHours)) return bqObj.dataLagHours;
+    if (typeof prepayObj?.dataLagHours === 'number' && Number.isFinite(prepayObj.dataLagHours)) return prepayObj.dataLagHours;
+    const ms = parseBqTs(bqObj?.latestUsageEnd);
+    return ms > 0 ? Math.max(0, Math.round(((Date.now() - ms) / 3_600_000) * 10) / 10) : null;
   };
 
   const mode = state.activeMode === 'vertex' ? 'vertex' : state.activeMode === 'byok' ? 'byok' : 'ultra';
@@ -573,21 +597,47 @@ export function renderQuotaPilotUi(root, state, isChild) {
       } else {
         pMeta.push(`缓冲垫 ${fmtUsd(prepay.lagBufferUsd)}`);
       }
-      if (typeof prepay.daysToExpiry === 'number') pMeta.push(`剩 ${prepay.daysToExpiry} 天`);
+      if (typeof prepay.daysToExpiry === 'number') pMeta.push(`充值1年效期 · 剩 ${prepay.daysToExpiry} 天`);
       if ((Number(prepay.realtimeRawUsd) || 0) > 0) pMeta.push(`实时估 ${fmtUsd(prepay.realtimeRawUsd)}`);
-      setTxt(get('prepayMeta'), pMeta.join(' · '));
+      const prepayMetaEl = get('prepayMeta');
+      setTxt(prepayMetaEl, pMeta.join(' · '));
+      if (prepayMetaEl) {
+        prepayMetaEl.title = prepay.expiryDate
+          ? `Google 预付余额按官方规则自充值起 1 年有效（当前记录到期日 ${prepay.expiryDate}，可在「Gemini API 密钥」面板修改或清空）`
+          : '';
+      }
     }
   }
 
+  const bqLagH = resolveBqLagH(bq, prepay);
+  const bqCutoff = fmtBqCutoff(bq.latestUsageEnd);
+  const bqOkText = bqLagH !== null
+    ? `BigQuery 滞后约 ${bqLagH}h`
+    : `BigQuery 已同步 (${bq.table ? '账单表在线' : 'OK'})`;
   const bqMap = {
-    ok: `BigQuery 已对账 (${bq.table ? '账单表在线' : 'OK'})`,
+    ok: bqOkText,
     awaiting_table: 'BigQuery 已连通 · 等待首份账单入表',
     unconfigured: 'BigQuery 未配置（侧边栏可填写）',
     pending: 'BigQuery 正在连接…',
     error: `BigQuery 异常: ${(bq.message || '请体检').slice(0, 42)}`,
   };
   const bqLine = state.configured ? (bqMap[bq.status] || 'BigQuery 就绪') : 'GCP 未配置（如需扩展额度可在右侧设置启用）';
-  setTxt(get('bqText'), bqLine);
+  const bqTextEl = get('bqText');
+  setTxt(bqTextEl, bqLine);
+  if (bqTextEl) {
+    bqTextEl.title = bqCutoff
+      ? `BigQuery 账单最新入账截止 ${bqCutoff}；刷新仅同步官方已出账数据`
+      : '';
+  }
+  const bqLagNoteEl = get('bqLagNote');
+  if (bqLagNoteEl) {
+    const showLagNote = Boolean(state.configured || prepay.enabled);
+    bqLagNoteEl.hidden = !showLagNote;
+    if (showLagNote) {
+      const cutoffPrefix = bq.status === 'ok' && bqCutoff ? `官方账单入账至 ${bqCutoff} · ` : '';
+      setTxt(bqLagNoteEl, `⏱ ${cutoffPrefix}美元余额存在数小时~24h统计延迟，刷新仅同步官方已出账数据`);
+    }
+  }
   const guardEl = get('guardText');
   if (guardEl) {
     guardEl.hidden = !state.configured;

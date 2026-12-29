@@ -175,7 +175,7 @@ export function createByokVaultHtml() {
     </div>
     <div class="row">
       <button type="button" class="btn btn--sm" id="btn-back" hidden>← 返回赠金领航</button>
-      <button type="button" class="btn btn--sm" id="btn-refresh">刷新状态</button>
+      <button type="button" class="btn btn--sm" id="btn-refresh" title="刷新订阅实时额度并同步BigQuery官方账单（美元池依赖官方出账，未出账前刷新余额不变）">刷新状态</button>
     </div>
   </header>
 
@@ -292,7 +292,7 @@ export function createByokVaultHtml() {
         <input id="pp-topup-ref" type="number" step="1" min="0" placeholder="50" />
       </div>
       <div class="field">
-        <label for="pp-expiry">余额到期日（充值日+1年）</label>
+        <label for="pp-expiry">余额到期日（官方预付充值日起1年有效，留空不显示）</label>
         <input id="pp-expiry" type="date" />
       </div>
       <div class="field">
@@ -304,7 +304,7 @@ export function createByokVaultHtml() {
         <input id="pp-recharge-amt" type="number" step="1" min="0" placeholder="50" />
       </div>
       <div class="field">
-        <label for="pp-lag-buf">后台延迟安全缓冲 ($ · 防1–6h出账盲区)</label>
+        <label for="pp-lag-buf">后台延迟安全缓冲 ($ · 防官方数小时~24h出账盲区)</label>
         <input id="pp-lag-buf" type="number" step="0.5" min="0" placeholder="5" />
       </div>
     </div>
@@ -505,20 +505,47 @@ export function createByokVaultHtml() {
 
     const c = st.credits || {};
     const p = st.prepay || {};
+    const bq = st.bq || {};
+    const parseBqTs = (raw) => {
+      if (!raw) return 0;
+      const s = String(raw).trim();
+      if (!s) return 0;
+      let ms = Date.parse(s);
+      if (!Number.isFinite(ms)) ms = Date.parse(s.replace(' ', 'T').replace(/\s*UTC$/i, 'Z'));
+      return Number.isFinite(ms) && ms > 0 ? ms : 0;
+    };
+    const fmtBqCutoff = (raw) => {
+      const ms = parseBqTs(raw);
+      if (!ms) return '';
+      const d = new Date(ms);
+      const pad = (v) => String(v).padStart(2, '0');
+      return pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+    };
+    const bqLatestMs = parseBqTs(bq.latestUsageEnd);
+    const bqLagH = typeof bq.dataLagHours === 'number' && Number.isFinite(bq.dataLagHours)
+      ? bq.dataLagHours
+      : (typeof p.dataLagHours === 'number' && Number.isFinite(p.dataLagHours)
+        ? p.dataLagHours
+        : (bqLatestMs > 0 ? Math.max(0, Math.round(((Date.now() - bqLatestMs) / 3_600_000) * 10) / 10) : null));
+    const bqCutoff = fmtBqCutoff(bq.latestUsageEnd);
+    const bqLagTag = bqLagH !== null
+      ? ('BQ 滞后约 ' + bqLagH + 'h' + (bqCutoff ? ('，入账至 ' + bqCutoff) : '') + ' · 刷新仅同步官方已出账数据')
+      : '依赖 GCP 官方出账（常延迟数小时~24h，刷新仅同步官方数据）';
     const showTrial = c.trialPoolLimitUsd > 0 || c.trialRemainingUsd > 0;
     $('vertex-desc').textContent = '走 GCP ADC 服务账号，' + (showTrial ? '优先消耗试用赠金' : '可用月度滚存赠金');
     $('stat-vertex').textContent = st.configured ? fmtUsd(c.totalRemainingUsd) : '未配置';
     $('stat-vertex-sub').textContent = st.configured
-      ? ((showTrial ? '试用 ' + fmtUsd(c.trialRemainingUsd) + ' + ' : '') + '月度滚存 ' + fmtUsd(c.monthlyRemainingUsd))
+      ? ((showTrial ? '试用 ' + fmtUsd(c.trialRemainingUsd) + ' + ' : '') + '月度滚存 ' + fmtUsd(c.monthlyRemainingUsd) + ' · ' + bqLagTag)
       : '可在「赠金领航」设置 GCP 服务账号';
 
     $('stat-prepay').textContent = p.enabled
       ? (((p.realtimeSpillUsd || 0) > 0 ? '≈' : '') + fmtUsd(p.estimatedBalanceUsd))
       : '未启用';
+    const prepayExpSeg = typeof p.daysToExpiry === 'number' ? (' · 充值1年效期剩 ' + p.daysToExpiry + ' 天') : '';
     $('stat-prepay-sub').textContent = p.enabled
       ? (p.autoRechargeEnabled
-        ? ('防自动充安全余量 ' + fmtUsd(p.safeSpendableUsd) + '（门槛 ' + fmtUsd(p.autoRechargeThresholdUsd) + '+缓冲 ' + fmtUsd(p.lagBufferUsd) + '）')
-        : ('缓冲垫 ' + fmtUsd(p.lagBufferUsd) + (typeof p.daysToExpiry === 'number' ? (' · 剩 ' + p.daysToExpiry + ' 天') : '')))
+        ? ('防自动充安全余量 ' + fmtUsd(p.safeSpendableUsd) + '（门槛 ' + fmtUsd(p.autoRechargeThresholdUsd) + '+缓冲 ' + fmtUsd(p.lagBufferUsd) + '）' + prepayExpSeg)
+        : ('缓冲垫 ' + fmtUsd(p.lagBufferUsd) + prepayExpSeg))
       : '不计入免费赠金燃尽目标';
 
     $('prepay-portfolio').textContent = p.enabled
@@ -531,15 +558,15 @@ export function createByokVaultHtml() {
       if (p.enabled) {
         $('pm-bal').textContent = ((p.realtimeSpillUsd || 0) > 0 ? '≈' : '') + fmtUsd(p.estimatedBalanceUsd);
         $('pm-bal-sub').textContent = '基线 ' + fmtUsd(p.baselineBalanceUsd) + (p.baselineDate ? (' (' + p.baselineDate + ')') : '')
-          + (typeof p.daysToExpiry === 'number' ? (' · 距到期剩 ' + p.daysToExpiry + ' 天') : '');
+          + (typeof p.daysToExpiry === 'number' ? (' · 充值1年效期剩 ' + p.daysToExpiry + ' 天') : '');
         $('pm-safe').textContent = fmtUsd(p.safeSpendableUsd);
         $('pm-safe-sub').textContent = p.autoRechargeEnabled
           ? ('自动充门槛 ' + fmtUsd(p.autoRechargeThresholdUsd) + ' + 延迟缓冲 ' + fmtUsd(p.lagBufferUsd) + '（触发将扣 ' + fmtUsd(p.autoRechargeAmountUsd) + '）')
           : ('未开自动充值 · 预留延迟缓冲 ' + fmtUsd(p.lagBufferUsd));
         $('pm-spend').textContent = 'BQ ' + fmtUsd(p.bqCashSpentUsd) + ' · 实时估 ' + fmtUsd(p.realtimeRawUsd);
-        const lagStr = p.dataLagHours !== null && p.dataLagHours !== undefined
-          ? ('BQ 最新入账距今约 ' + p.dataLagHours + 'h')
-          : 'BQ 尚无该时段账单行（依赖实时估算与缓冲）';
+        const lagStr = bqLagH !== null
+          ? ('BQ 入账至 ' + (bqCutoff || '最近账单') + '（滞后约 ' + bqLagH + 'h，官方常延迟数小时~24h，刷新仅同步官方已出账数据）')
+          : 'BQ 尚无该时段账单行（官方常延迟数小时~24h，当前依赖本机实时估算与缓冲）';
         $('pm-spend-sub').textContent = lagStr + ((p.realtimeSpillUsd || 0) > 0 ? (' · 预计溢出月度池 ' + fmtUsd(p.realtimeSpillUsd)) : '');
       }
     }
